@@ -18,6 +18,7 @@ const inactividad = require('./inactividad.service');
 const puntos = require('./puntos.service');
 const cashback = require('./cashback.service');
 const sorpresas = require('./sorpresas.service');
+const festivos = require('./festivos.service');
 const log = require('../utils/logger');
 const { reglasComoTexto } = require('../utils/reglas');
 
@@ -29,7 +30,9 @@ function rgb(hex) {
 // Diseño minimalista: arriba logo + nombre del negocio y el contador; al centro
 // la zona de estampas (strip); abajo el premio, cuántas faltan y el QR.
 // Los datos del cliente van al reverso.
-async function generarPass({ cliente, negocio, pass }) {
+async function generarPass({ cliente, negocio: negocioDado, pass }) {
+  // Con una festividad vigente, la tarjeta va vestida para la ocasión (logo, estampas, colores).
+  const negocio = festivos.aplicar(negocioDado);
   const contexto = { negocio_id: negocio.id, cliente_id: cliente.id, operacion: 'apple.generarPass' };
   const meta = negocio.sellos_para_premio;
   const sellos = cliente.sellos_actuales;

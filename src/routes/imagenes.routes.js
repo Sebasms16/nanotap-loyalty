@@ -6,6 +6,7 @@ const imagen = require('../services/imagen.service');
 const estampas = require('../services/estampas.service');
 const marca = require('../services/marca.service');
 const insignias = require('../services/insignias.service');
+const festivos = require('../services/festivos.service');
 const supabase = require('../db/supabaseClient');
 const { esUuid } = require('../utils/validacion');
 const { errorDb } = require('../utils/errores');
@@ -49,7 +50,8 @@ async function negocioParaImagen(id, version, calcularVersion = marca.versionTir
     .from('negocios')
     .select('id, logo_url, sello_url, color_primario, color_secundario, color_fondo_sellos, sellos_para_premio, '
       + 'estampas_urls, estampa_final_url, estampas_pendientes, fondo_estampas_url, fondo_estampas_efecto, '
-      + 'tipo_programa, premios_puntos, cashback_porcentaje, cashback_texto_franja, sorpresa_estampa_url')
+      + 'tipo_programa, premios_puntos, cashback_porcentaje, cashback_texto_franja, sorpresa_estampa_url, '
+      + 'festivo, festivo_inicio, festivo_fin, festivo_colores, festivos_marca')
     .eq('id', id).maybeSingle();
   if (error) throw errorDb(error, 'leer negocio para imagen');
   if (negocios.size >= 100) negocios.delete(negocios.keys().next().value);
@@ -75,7 +77,8 @@ router.get('/negocios/:id/estampas.png', async (req, res) => {
 // Logo para Google Wallet, con margen para que no se corte en el círculo.
 router.get('/negocios/:id/logo.png', async (req, res) => {
   if (!esUuid(req.params.id)) return res.sendStatus(404);
-  const negocio = await negocioParaImagen(req.params.id, req.query.v, marca.versionLogo);
+  // Con una festividad vigente, su logo y su color (si el negocio los usa).
+  const negocio = festivos.aplicar(await negocioParaImagen(req.params.id, req.query.v, marca.versionLogo));
   const logo = negocio && await marca.cargarImagen(negocio.logo_url, { negocio_id: negocio.id });
   if (!logo) return res.sendStatus(404);
   enviarPng(res, await estampas.logoParaGoogle(logo, negocio.color_primario || '#1a1a2e'));
@@ -84,7 +87,7 @@ router.get('/negocios/:id/logo.png', async (req, res) => {
 // Logo ancho para Google Wallet (wideProgramLogo), cuando el logo es alargado.
 router.get('/negocios/:id/logo-ancho.png', async (req, res) => {
   if (!esUuid(req.params.id)) return res.sendStatus(404);
-  const negocio = await negocioParaImagen(req.params.id, req.query.v, marca.versionLogo);
+  const negocio = festivos.aplicar(await negocioParaImagen(req.params.id, req.query.v, marca.versionLogo));
   const logo = negocio && await marca.cargarImagen(negocio.logo_url, { negocio_id: negocio.id });
   if (!logo) return res.sendStatus(404);
   enviarPng(res, await estampas.logoAnchoParaGoogle(logo));
@@ -103,6 +106,14 @@ router.get('/insignias/:archivo', (req, res) => {
   const dibujo = insignias.svg(clave);
   if (!dibujo) return res.sendStatus(404);
   res.set({ 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=604800' }).send(dibujo);
+});
+
+// La estampa y el fondo que trae cada festividad (para las miniaturas del panel).
+router.get('/festivos/:clave/:archivo', async (req, res) => {
+  const [, tipo] = /^(sello|fondo)\.png$/.exec(req.params.archivo) || [];
+  const png = tipo && await festivos.imagen(req.params.clave, tipo);
+  if (!png) return res.sendStatus(404);
+  enviarPng(res, png);
 });
 
 router.get('/icono.png', (req, res) => {

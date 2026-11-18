@@ -11,6 +11,7 @@ const niveles = require('./niveles.service');
 const inactividad = require('./inactividad.service');
 const puntosSvc = require('./puntos.service');
 const cashback = require('./cashback.service');
+const festivos = require('./festivos.service');
 const log = require('../utils/logger');
 const { reglasComoTexto } = require('../utils/reglas');
 
@@ -215,7 +216,9 @@ function construirObjeto(cliente, negocio, estado = null) {
 // por proceso (el backend sigue siendo stateless: perderla solo cuesta un patch).
 const clasesSincronizadas = new Map();
 
-async function asegurarClase(negocio) {
+// Con una festividad vigente, la clase (logo, colores) y la franja van vestidas para la ocasión.
+async function asegurarClase(negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   const clase = construirClase(negocio, { logoAncho: await marca.logoEsAncho(negocio) });
   const huella = JSON.stringify(clase);
   if (clasesSincronizadas.get(clase.id) === huella) return;
@@ -231,7 +234,8 @@ async function asegurarClase(negocio) {
 }
 
 // Crea el objeto o, si ya existe, lo actualiza. Devuelve su id.
-async function asegurarObjeto(clienteDb, negocio) {
+async function asegurarObjeto(clienteDb, negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   await asegurarClase(negocio);
   const objeto = construirObjeto(clienteDb, negocio, await niveles.estadoDelCliente(clienteDb, negocio));
   const contexto = { negocio_id: negocio.id, cliente_id: clienteDb.id };
@@ -246,7 +250,8 @@ async function asegurarObjeto(clienteDb, negocio) {
 }
 
 // RF-07: refleja los sellos actuales. Si el objeto no existiera (404), lo crea.
-async function actualizarObjeto(clienteDb, negocio) {
+async function actualizarObjeto(clienteDb, negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   await asegurarClase(negocio);
   const objeto = construirObjeto(clienteDb, negocio, await niveles.estadoDelCliente(clienteDb, negocio));
   const contexto = { negocio_id: negocio.id, cliente_id: clienteDb.id };

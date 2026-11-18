@@ -9,6 +9,7 @@ const analisis = require('../services/analisis.service');
 const niveles = require('../services/niveles.service');
 const estampas = require('../services/estampas.service');
 const insignias = require('../services/insignias.service');
+const festivos = require('../services/festivos.service');
 const { reglasDelNegocio } = require('../utils/reglas');
 const log = require('../utils/logger');
 const v = require('../utils/validacion');
@@ -77,6 +78,11 @@ router.get('/negocios/:id/analisis', requiereOperador, async (req, res) => {
   res.json(await analisis.delNegocio(negocio, req.query.periodo));
 });
 
+// Festividades disponibles, con sus fechas sugeridas (la próxima temporada) y sus colores.
+router.get('/festivos', requiereOperador, (req, res) => {
+  res.json({ festivos: festivos.catalogo(), hoy: festivos.hoyCR() });
+});
+
 router.get('/estado', requiereOperador, async (req, res) => {
   const { count, error } = await supabase
     .from('wallet_sync_pendientes').select('id', { count: 'exact', head: true });
@@ -120,16 +126,27 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
       .filter((n) => Number.isInteger(n) && n > 0).slice(0, 12)
       .map((puntos, i) => ({ id: String(i), nombre: String(i), puntos })),
   };
+  // ?festivo=navidad: la tarjeta con esa festividad encima (aunque todavía no esté vigente).
+  const festivo = festivos.CLAVES.includes(req.query.festivo) ? req.query.festivo : null;
+  let propiasFestivo = {};
   if (v.esUuid(req.query.negocio_id)) {
     const { data, error } = await supabase
-      .from('negocios').select('logo_url, sello_url, estampas_urls, estampa_final_url, fondo_estampas_url, sorpresa_estampa_url').eq('id', req.query.negocio_id).maybeSingle();
+      .from('negocios').select('logo_url, sello_url, estampas_urls, estampa_final_url, fondo_estampas_url, sorpresa_estampa_url, festivos_marca')
+      .eq('id', req.query.negocio_id).maybeSingle();
     if (error) throw errorDb(error, 'leer imágenes para vista previa');
-    if (data) Object.assign(negocio, { ...data, estampas_urls: [...(data.estampas_urls || [])] });
+    if (data) {
+      const { festivos_marca: marcaFestiva, ...imagenes } = data;
+      Object.assign(negocio, { ...imagenes, estampas_urls: [...(imagenes.estampas_urls || [])] });
+      if (festivo) propiasFestivo = { ...((marcaFestiva || {})[festivo] || {}) };
+    }
   }
 
-  // Cada imagen se nombra "logo", "sello", "fondo" o el número de la posición (1 a 30).
+  // Cada imagen se nombra "logo", "sello", "fondo", "final", "sorpresa", el número de la
+  // posición (1 a 30) o, las propias de la festividad, "festivo_logo", "festivo_sello" y "festivo_fondo".
   const poner = (nombre, valor) => {
-    if (nombre === 'logo' || nombre === 'sello') negocio[`${nombre}_url`] = valor;
+    const [, propia] = /^festivo_(logo|sello|fondo)$/.exec(nombre) || [];
+    if (propia) propiasFestivo[`${propia}_url`] = valor;
+    else if (nombre === 'logo' || nombre === 'sello') negocio[`${nombre}_url`] = valor;
     else if (nombre === 'fondo') negocio.fondo_estampas_url = valor;
     else if (nombre === 'final') negocio.estampa_final_url = valor;
     else if (nombre === 'sorpresa') negocio.sorpresa_estampa_url = valor;
@@ -152,8 +169,12 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
   const sorpresa = Number.parseInt(req.query.sorpresa, 10) || null;
   // ?nivel=bronce: con niveles activos, la insignia en la esquina.
   const nivel = insignias.CLAVES.includes(req.query.nivel) ? req.query.nivel : null;
+  const conFestivo = festivo
+    ? festivos.aplicar({ ...negocio, festivo_colores: req.query.festivo_colores === '1', festivos_marca: { [festivo]: propiasFestivo } },
+      new Date(), { forzar: festivo })
+    : negocio;
   // En la proporción del iPhone (375 × 144), que es la tarjeta que se ve primero en el panel.
-  const png = await marca.tiraDelNegocio(negocio, llenos, { sorpresa, nivel, ancho: 750, alto: 288 });
+  const png = await marca.tiraDelNegocio(conFestivo, llenos, { sorpresa, nivel, ancho: 750, alto: 288 });
   res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }).send(png);
 });
 

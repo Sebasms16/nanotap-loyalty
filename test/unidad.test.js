@@ -775,3 +775,71 @@ test('insignia del nivel: no toca ninguna estampa, con cualquier cantidad', () =
     }
   }
 });
+
+// ---------------------------------------------------------------------------
+// Temporadas festivas
+// ---------------------------------------------------------------------------
+test('temporada festiva: vigente según las fechas, en la hora de Costa Rica', () => {
+  const festivos = require('../src/services/festivos.service');
+  const n = { festivo: 'navidad', festivo_inicio: '2026-12-01', festivo_fin: '2027-01-06' };
+  // 30 nov a las 23:30 en Costa Rica (UTC-6) = 1 dic 05:30 UTC: todavía no empieza.
+  assert.equal(festivos.vigente(n, new Date('2026-12-01T05:30:00Z')), false);
+  assert.equal(festivos.vigente(n, new Date('2026-12-01T06:30:00Z')), true);
+  assert.equal(festivos.vigente(n, new Date('2027-01-06T20:00:00Z')), true);
+  assert.equal(festivos.vigente(n, new Date('2027-01-07T07:00:00Z')), false);
+  // Sin fechas: vigente mientras esté elegida. Una clave desconocida nunca.
+  assert.equal(festivos.vigente({ festivo: 'halloween' }), true);
+  assert.equal(festivos.vigente({ festivo: 'carnaval' }), false);
+  assert.equal(festivos.claveVigente({ festivo: null }), null);
+});
+
+test('temporada festiva: fechas sugeridas de la próxima temporada (Navidad cruza el año)', () => {
+  const festivos = require('../src/services/festivos.service');
+  assert.deepEqual(festivos.sugerencia('navidad', new Date('2026-11-18T15:00:00Z')), { inicio: '2026-12-01', fin: '2027-01-06' });
+  assert.deepEqual(festivos.sugerencia('navidad', new Date('2027-01-03T15:00:00Z')), { inicio: '2026-12-01', fin: '2027-01-06' });
+  assert.deepEqual(festivos.sugerencia('independencia', new Date('2026-11-18T15:00:00Z')), { inicio: '2027-09-01', fin: '2027-09-16' });
+  assert.equal(festivos.catalogo().length, festivos.CLAVES.length);
+});
+
+test('temporada festiva: aplicar cambia estampa y fondo, y los colores solo si se piden', () => {
+  const festivos = require('../src/services/festivos.service');
+  const base = { ...negocio, logo_url: 'https://x/logo.png', sello_url: 'https://x/sello.png', estampas_urls: ['https://x/1.png'],
+    fondo_estampas_url: 'https://x/fondo.jpg', fondo_estampas_efecto: 'oscura', festivo: 'halloween' };
+  const con = festivos.aplicar(base);
+  assert.equal(con.sello_url, 'festivo:halloween:sello');
+  assert.equal(con.fondo_estampas_url, 'festivo:halloween:fondo');
+  assert.equal(con.fondo_estampas_efecto, 'nitida');
+  assert.deepEqual(con.estampas_urls, []);
+  assert.equal(con.logo_url, base.logo_url, 'sin logo propio, el de siempre');
+  assert.equal(con.color_primario, base.color_primario, 'sin festivo_colores, los colores del negocio');
+  assert.equal(festivos.festivoAplicado(con), 'halloween');
+  assert.equal(festivos.aplicar(con), con, 'aplicar dos veces no cambia nada');
+
+  const propio = festivos.aplicar({ ...base, festivo_colores: true, festivos_marca: { halloween: { logo_url: 'https://x/logo-h.png', sello_url: 'https://x/calabaza.png' } } });
+  assert.equal(propio.logo_url, 'https://x/logo-h.png');
+  assert.equal(propio.sello_url, 'https://x/calabaza.png');
+  assert.equal(propio.color_primario, festivos.FESTIVOS.halloween.colores.tarjeta);
+
+  const fuera = festivos.aplicar({ ...base, festivo_fin: '2000-01-01' });
+  assert.equal(fuera.sello_url, base.sello_url, 'fuera de las fechas, la tarjeta normal');
+  assert.equal(festivos.festivoAplicado(fuera), null);
+  assert.equal(festivos.aplicar({ ...base, festivo: null }, new Date(), { forzar: 'navidad' }).sello_url, 'festivo:navidad:sello');
+});
+
+test('temporada festiva: imágenes propias, versión de la tira y franja', async () => {
+  const sharp = require('sharp');
+  const festivos = require('../src/services/festivos.service');
+  const marca = require('../src/services/marca.service');
+  for (const clave of festivos.CLAVES) {
+    const sello = await sharp(await marca.cargarImagen(`festivo:${clave}:sello`)).metadata();
+    assert.deepEqual([sello.width, sello.height], [600, 600], clave);
+    const fondo = await sharp(await festivos.imagen(clave, 'fondo')).metadata();
+    assert.deepEqual([fondo.width, fondo.height], [1500, 500], clave);
+  }
+  assert.equal(festivos.imagenDeUrl('festivo:carnaval:sello'), null);
+  const base = { ...negocio, festivo: null };
+  const navidad = { ...base, festivo: 'navidad' };
+  assert.notEqual(marca.versionTira(base), marca.versionTira(navidad), 'la festividad cambia la versión (Google descarga la nueva)');
+  const [sin, con] = await Promise.all([marca.tiraDelNegocio(base, 3), marca.tiraDelNegocio(navidad, 3)]);
+  assert.ok(!sin.equals(con), 'la franja se dibuja con la estampa y el fondo de la festividad');
+});

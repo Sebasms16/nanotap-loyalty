@@ -58,11 +58,13 @@
         <p class="suave">Anote cuándo empezó el período pagado y el plan: el vencimiento se calcula solo
           (6 meses el semestral, 12 el anual). <span class="insignia no">Rojo</span> falta menos de un mes o ya venció,
           <span class="insignia aviso">amarillo</span> menos de dos meses, <span class="insignia si">verde</span> más.
-          Cuando paguen el período siguiente, use «Renovar»: el nuevo período empieza el día en que vence el actual.</p>
+          Cuando paguen el período siguiente, use «Renovar»: el nuevo período empieza el día en que vence el actual.
+          <strong>Prueba gratuita:</strong> el negocio queda activo los días que elija y se desactiva solo al vencer. Si decide
+          quedarse, use «Ya pagó» para quitar el límite.</p>
         <div class="tabla-scroll">
           <table>
             <thead>
-              <tr><th>Negocio</th><th>Plan</th><th>Inicio del período</th><th>Vence</th><th>Falta</th><th></th></tr>
+              <tr><th>Negocio</th><th>Plan</th><th>Inicio del período</th><th>Vence</th><th>Falta</th><th></th><th>Prueba gratuita</th></tr>
             </thead>
             <tbody id="tabla-pagos"></tbody>
           </table>
@@ -362,6 +364,56 @@
                 <p class="ayuda">Si pasa ese tiempo sin que el cliente reciba una estampa ni canjee, sus estampas vuelven a cero
                   (también las de un premio que no canjeó). El reverso de la tarjeta y la consulta de saldo le muestran la fecha
                   límite, y las reglas sugeridas lo explican. Si usa reglas propias, agregue una línea que lo diga.</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="campo" id="n-campo-festivo">
+              <legend>Temporada festiva <span class="opcional">(opcional)</span></legend>
+              <p class="ayuda">Viste la tarjeta para una fecha especial: las estampas y el fondo de la franja cambian por los de la
+                festividad (ya vienen listos) y, si quiere, también los colores. Al terminar las fechas la tarjeta vuelve sola a la
+                normal, y todas las tarjetas se actualizan al empezar y al terminar.</p>
+              <div class="fila">
+                <div class="campo">
+                  <label for="n-festivo">Festividad</label>
+                  <select id="n-festivo"><option value="">Ninguna</option></select>
+                </div>
+                <div class="campo">
+                  <label for="n-festivo-inicio">Desde</label>
+                  <input id="n-festivo-inicio" type="date">
+                </div>
+                <div class="campo">
+                  <label for="n-festivo-fin">Hasta</label>
+                  <input id="n-festivo-fin" type="date">
+                </div>
+              </div>
+              <div id="n-festivo-config" hidden>
+                <p class="suave" id="n-festivo-estado"></p>
+                <label class="casilla"><input id="n-festivo-colores" type="checkbox"> Usar también los colores de la festividad
+                  <span class="muestras-color" id="n-festivo-muestras" aria-hidden="true"></span></label>
+                <p class="ayuda">Puede subir un logo, una estampa o un fondo propios para esta festividad (por ejemplo, el logo con un
+                  gorro navideño). Si no, se usan la estampa y el fondo de la festividad, y el logo de siempre. Quedan guardados para
+                  el próximo año.</p>
+                <div class="festivo-imagenes">
+                  <div class="campo" data-festivo-tipo="sello">
+                    <label for="n-festivo-sello">Estampa</label>
+                    <img class="miniatura" data-festivo-miniatura alt="">
+                    <input id="n-festivo-sello" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml">
+                    <label class="casilla" data-festivo-quitar-fila hidden><input type="checkbox" data-festivo-quitar> Usar la de la festividad</label>
+                  </div>
+                  <div class="campo" data-festivo-tipo="fondo">
+                    <label for="n-festivo-fondo">Fondo de la franja</label>
+                    <img class="miniatura foto" data-festivo-miniatura alt="">
+                    <input id="n-festivo-fondo" type="file" accept="image/png,image/jpeg,image/webp">
+                    <label class="casilla" data-festivo-quitar-fila hidden><input type="checkbox" data-festivo-quitar> Usar el de la festividad</label>
+                  </div>
+                  <div class="campo" data-festivo-tipo="logo">
+                    <label for="n-festivo-logo">Logo</label>
+                    <img class="miniatura" data-festivo-miniatura alt="">
+                    <input id="n-festivo-logo" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml">
+                    <label class="casilla" data-festivo-quitar-fila hidden><input type="checkbox" data-festivo-quitar> Usar el logo de siempre</label>
+                  </div>
+                </div>
+                <label class="casilla"><input id="n-festivo-ver" type="checkbox" checked> Ver la festividad en la vista previa</label>
               </div>
             </fieldset>
 

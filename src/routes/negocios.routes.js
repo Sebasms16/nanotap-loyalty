@@ -14,6 +14,7 @@ const { aCsv } = require('../utils/csv');
 const reglas = require('../utils/reglas');
 const niveles = require('../services/niveles.service');
 const sorpresas = require('../services/sorpresas.service');
+const festivos = require('../services/festivos.service');
 const { HttpError, errorDb } = require('../utils/errores');
 const { requiereOperador, requiereStaffUOperador } = require('../middlewares/auth.middleware');
 const { limiteInscripcion, limiteConsulta } = require('../middlewares/limites.middleware');
@@ -192,9 +193,36 @@ function datosNegocio(cuerpo, { parcial }) {
     d.descripcion_premio = v.texto(cuerpo.descripcion_premio, 'descripción del premio', { requerido: true, max: 120 });
   }
   if (parcial && cuerpo.activo !== undefined) d.activo = Boolean(cuerpo.activo);
+  // Temporada festiva: la festividad (o null para quitarla), sus fechas y si usa sus colores.
+  if (cuerpo.festivo !== undefined) {
+    d.festivo = unaDe(cuerpo.festivo, festivos.CLAVES, 'La temporada festiva no es válida.', { anulable: true });
+  }
+  if (cuerpo.festivo_inicio !== undefined) {
+    d.festivo_inicio = cuerpo.festivo_inicio ? fechaValida(cuerpo.festivo_inicio, 'inicio de la temporada festiva') : null;
+  }
+  if (cuerpo.festivo_fin !== undefined) {
+    d.festivo_fin = cuerpo.festivo_fin ? fechaValida(cuerpo.festivo_fin, 'fin de la temporada festiva') : null;
+  }
+  if (d.festivo_inicio && d.festivo_fin && d.festivo_fin < d.festivo_inicio) {
+    throw new HttpError(400, 'La temporada festiva debe terminar después de empezar.');
+  }
+  if (cuerpo.festivo_colores !== undefined) d.festivo_colores = Boolean(cuerpo.festivo_colores);
+  // Prueba gratuita: N días desde hoy (el negocio queda activo y se desactiva solo al vencer).
+  // prueba_hasta null = quitar el límite (por ejemplo, porque ya pagó).
+  if (cuerpo.prueba_dias !== undefined) {
+    const dias = v.entero(cuerpo.prueba_dias, 'días de prueba gratuita', { min: 1, max: 90 });
+    d.prueba_hasta = new Date(Date.now() + dias * 24 * 60 * 60 * 1000).toISOString();
+    d.activo = true;
+  } else if (cuerpo.prueba_hasta === null) {
+    d.prueba_hasta = null;
+  }
   for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
   return d;
 }
+
+// Campos de la temporada festiva: si cambian, se anota qué festividad quedó en las tarjetas
+// (así el worker no las vuelve a refrescar por lo mismo).
+const CAMPOS_FESTIVO = ['festivo', 'festivo_inicio', 'festivo_fin', 'festivo_colores'];
 
 // Marca todas las tarjetas del negocio para re-sincronizar (Apple y Google) en segundo plano.
 async function refrescarTarjetas(negocioId) {
@@ -237,16 +265,31 @@ router.patch('/:id', requiereOperador, async (req, res) => {
     }
   }
   if (!Object.keys(datos).length) throw new HttpError(400, 'No hay cambios para guardar.');
-  const { data, error } = await supabase.from('negocios').update(datos).eq('id', req.params.id).select().maybeSingle();
+  // Reactivar a mano un negocio cuya prueba ya venció: se quita el límite vencido, si no el
+  // worker lo volvería a desactivar.
+  if (datos.activo === true && datos.prueba_hasta === undefined) {
+    const { error: e } = await supabase.from('negocios').update({ prueba_hasta: null })
+      .eq('id', req.params.id).lte('prueba_hasta', new Date().toISOString());
+    if (e) throw errorDb(e, 'quitar prueba vencida');
+  }
+  let { data, error } = await supabase.from('negocios').update(datos).eq('id', req.params.id).select().maybeSingle();
   if (error) throw errorDb(error, 'editar negocio');
   if (!data) throw new HttpError(404, 'Negocio no encontrado.');
+  if (CAMPOS_FESTIVO.some((k) => k in datos)) {
+    const sincronizado = festivos.claveVigente(data);
+    if (sincronizado !== data.festivo_sincronizado) {
+      ({ data, error } = await supabase.from('negocios').update({ festivo_sincronizado: sincronizado })
+        .eq('id', req.params.id).select().maybeSingle());
+      if (error) throw errorDb(error, 'anotar temporada festiva');
+    }
+  }
 
   const afectaTarjeta = ['nombre', 'logo_url', 'sello_url', 'estampa_final_url','color_primario', 'color_secundario', 'color_fondo_sellos',
     'sellos_para_premio', 'descripcion_premio', 'reglas', 'estampas_pendientes', 'ocultar_nombre',
     'niveles_activos', 'niveles', 'temporada_meses', 'temporada_inicio', 'inactividad_meses',
     'fondo_estampas_url', 'fondo_estampas_efecto', 'tipo_programa', 'colones_por_punto', 'premios_puntos',
     'puntos_factura_obligatoria', 'cashback_porcentaje', 'cashback_minimo', 'cashback_texto_franja',
-    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url'].some((k) => k in datos);
+    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', ...CAMPOS_FESTIVO].some((k) => k in datos);
   const tarjetasEnCola = afectaTarjeta ? await refrescarTarjetas(data.id) : 0;
   log.info('negocio editado', { negocio_id: data.id, operacion: 'editar_negocio', campos: Object.keys(datos), tarjetasEnCola });
   res.json({ negocio: data, tarjetas_en_cola: tarjetasEnCola });
@@ -278,6 +321,41 @@ router.post('/:id/imagenes/:tipo', requiereOperador, crudo, async (req, res) => 
   if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Negocio no encontrado.');
   if (!marca.TIPOS[req.params.tipo]) throw new HttpError(404, 'Tipo de imagen desconocido.');
   await recibirImagen(req, res, (buffer) => marca.subirImagen(req.params.id, req.params.tipo, buffer));
+});
+
+// Logo, estampa o fondo propios del negocio para una festividad. DELETE lo quita y vuelve a
+// usar el de la festividad (o, el logo, el de siempre). Las tarjetas se refrescan solo si esa
+// festividad está vigente.
+function imagenFestiva(req) {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Negocio no encontrado.');
+  if (!festivos.CLAVES.includes(req.params.clave)) throw new HttpError(404, 'Festividad desconocida.');
+  if (!festivos.TIPOS_PROPIOS.includes(req.params.tipo)) throw new HttpError(404, 'Tipo de imagen desconocido.');
+  return { clave: req.params.clave, tipo: req.params.tipo };
+}
+async function responderFestiva(res, negocio, clave) {
+  if (!negocio) throw new HttpError(404, 'Negocio no encontrado.');
+  const enCola = festivos.claveVigente(negocio) === clave ? await refrescarTarjetas(negocio.id) : 0;
+  res.json({ negocio, tarjetas_en_cola: enCola });
+}
+
+router.post('/:id/festivos/:clave/:tipo', requiereOperador, crudo, async (req, res) => {
+  const { clave, tipo } = imagenFestiva(req);
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(415, 'Suba una imagen PNG, JPG, WebP o SVG.');
+  let negocio;
+  try {
+    negocio = await marca.subirImagenFestiva(req.params.id, clave, tipo, req.body);
+  } catch (error) {
+    if (/unsupported image format|Input buffer|corrupt/i.test(error.message)) {
+      throw new HttpError(415, 'El archivo no es una imagen válida. Use PNG, JPG, WebP o SVG.');
+    }
+    throw error;
+  }
+  await responderFestiva(res, negocio, clave);
+});
+
+router.delete('/:id/festivos/:clave/:tipo', requiereOperador, async (req, res) => {
+  const { clave, tipo } = imagenFestiva(req);
+  await responderFestiva(res, await marca.quitarImagenFestiva(req.params.id, clave, tipo), clave);
 });
 
 // Imagen propia de una estampa (posición 1 a 30). DELETE la quita y esa

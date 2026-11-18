@@ -10,6 +10,7 @@ const googleWallet = require('./googleWallet.service');
 const apnsPush = require('./apnsPush.service');
 const niveles = require('./niveles.service');
 const inactividad = require('./inactividad.service');
+const festivos = require('./festivos.service');
 const log = require('../utils/logger');
 const { errorDb } = require('../utils/errores');
 
@@ -133,6 +134,50 @@ async function revisarTemporadas(ahora = new Date()) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Temporadas festivas: al empezar o terminar las fechas, las tarjetas que ya están en
+// los teléfonos se refrescan para ponerse (o quitarse) la festividad.
+// ---------------------------------------------------------------------------
+async function revisarFestivos(ahora = new Date()) {
+  const { data, error } = await supabase
+    .from('negocios')
+    .select('id, festivo, festivo_inicio, festivo_fin, festivo_sincronizado')
+    .or('festivo.not.is.null,festivo_sincronizado.not.is.null');
+  if (error) throw errorDb(error, 'leer temporadas festivas');
+
+  for (const negocio of data) {
+    const clave = festivos.claveVigente(negocio, ahora);
+    if (clave === negocio.festivo_sincronizado) continue;
+    const contexto = { negocio_id: negocio.id, operacion: 'festivo', festivo: clave };
+    const { data: enCola, error: errorCola } = await supabase.rpc('encolar_sync_negocio', { p_negocio_id: negocio.id });
+    if (errorCola) {
+      log.error('no se pudieron refrescar las tarjetas por la temporada festiva', { ...contexto, error: errorDb(errorCola, 'encolar') });
+      continue; // se reintenta en la próxima revisión
+    }
+    const { error: errorMarca } = await supabase.from('negocios').update({ festivo_sincronizado: clave }).eq('id', negocio.id);
+    if (errorMarca) log.error('no se pudo marcar la temporada festiva', { ...contexto, error: errorDb(errorMarca, 'marcar festivo') });
+    log.info(clave ? 'temporada festiva: empieza' : 'temporada festiva: termina', { ...contexto, tarjetas_en_cola: enCola });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Prueba gratuita: al vencer, el negocio se desactiva (como con «Desactivar» en el panel).
+// prueba_hasta se conserva para que el panel muestre «Prueba vencida».
+// ---------------------------------------------------------------------------
+async function vencerPruebas(ahora = new Date()) {
+  const { data, error } = await supabase
+    .from('negocios')
+    .update({ activo: false })
+    .eq('activo', true)
+    .lte('prueba_hasta', ahora.toISOString())
+    .select('id, slug, prueba_hasta');
+  if (error) throw errorDb(error, 'vencer pruebas gratuitas');
+  for (const negocio of data || []) {
+    log.info('prueba gratuita vencida: negocio desactivado', { negocio_id: negocio.id, operacion: 'prueba', slug: negocio.slug });
+  }
+  return (data || []).length;
+}
+
 function cadaCierto(intervalo, nombre, tarea) {
   let ocupado = false;
   const correr = async () => {
@@ -152,9 +197,11 @@ function cadaCierto(intervalo, nombre, tarea) {
 
 function iniciarWorker() {
   cadaCierto(INTERVALO_TEMPORADAS_MS, 'revisión de temporadas', revisarTemporadas)();
+  cadaCierto(INTERVALO_TEMPORADAS_MS, 'revisión de temporadas festivas', revisarFestivos)();
+  cadaCierto(INTERVALO_TEMPORADAS_MS, 'vencimiento de pruebas gratuitas', vencerPruebas)();
   // Las tarjetas reiniciadas quedan en la cola: el worker de wallets las actualiza.
   cadaCierto(INTERVALO_INACTIVIDAD_MS, 'reinicio por inactividad', inactividad.reiniciarInactivos)();
   cadaCierto(INTERVALO_WORKER_MS, 'worker de wallets', procesarPendientes);
 }
 
-module.exports = { sincronizarCliente, iniciarWorker, procesarPendientes, revisarTemporadas };
+module.exports = { sincronizarCliente, iniciarWorker, procesarPendientes, revisarTemporadas, revisarFestivos, vencerPruebas };

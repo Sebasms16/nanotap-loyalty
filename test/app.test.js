@@ -278,3 +278,45 @@ test('insignias de nivel para las páginas', async () => {
   assert.equal((await pedir('/img/insignias/platino.svg')).status, 404);
   assert.equal((await pedir('/img/insignias/oro.png')).status, 404);
 });
+
+test('operador: temporada festiva y prueba gratuita (validaciones e imágenes)', async () => {
+  const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
+  const alta = (extra) => pedir('/api/negocios', json({ nombre: 'Café', slug: 'cafe', ...extra }, token));
+  assert.match((await (await alta({ festivo: 'carnaval' })).json()).error, /temporada festiva no es válida/);
+  assert.equal((await alta({ festivo: 'navidad', festivo_inicio: '2026-13-01' })).status, 400);
+  assert.match((await (await alta({ festivo: 'navidad', festivo_inicio: '2026-12-10', festivo_fin: '2026-12-01' })).json()).error,
+    /terminar después/);
+  assert.equal((await alta({ prueba_dias: 0 })).status, 400);
+  assert.equal((await alta({ prueba_dias: 91 })).status, 400);
+
+  // Catálogo de festividades (con sus fechas sugeridas) y sus imágenes.
+  assert.equal((await pedir('/api/operador/festivos')).status, 401);
+  const catalogo = await (await pedir('/api/operador/festivos', { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.ok(catalogo.festivos.some((f) => f.clave === 'navidad' && f.sugerencia.inicio.endsWith('-12-01')));
+  const sello = await pedir('/img/festivos/navidad/sello.png');
+  assert.equal(sello.status, 200);
+  assert.equal(sello.headers.get('content-type'), 'image/png');
+  assert.equal((await pedir('/img/festivos/carnaval/sello.png')).status, 404);
+  assert.equal((await pedir('/img/festivos/navidad/logo.png')).status, 404);
+
+  // Imágenes propias de una festividad: exigen operador, festividad y tipo válidos, y una imagen.
+  const id = '11111111-1111-4111-8111-111111111111';
+  const festiva = (tok, clave, tipo) => pedir(`/api/negocios/${id}/festivos/${clave}/${tipo}`, {
+    method: 'POST', headers: { 'Content-Type': 'image/png', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }, body: 'x',
+  });
+  assert.equal((await festiva(null, 'navidad', 'logo')).status, 401);
+  assert.equal((await festiva(token, 'carnaval', 'logo')).status, 404);
+  assert.equal((await festiva(token, 'navidad', 'final')).status, 404);
+  assert.equal((await festiva(token, 'navidad', 'sello')).status, 415);
+
+  // Vista previa con la festividad: el PNG cambia respecto de la tarjeta normal.
+  const previa = async (extra) => {
+    const r = await pedir(`/api/operador/vista-previa/estampas?total=6&llenos=2&fondo=1a1a2e${extra}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body: '',
+    });
+    assert.equal(r.status, 200);
+    return Buffer.from(await r.arrayBuffer());
+  };
+  const [normal, navidad] = await Promise.all([previa(''), previa('&festivo=navidad&festivo_colores=1')]);
+  assert.ok(!normal.equals(navidad));
+});

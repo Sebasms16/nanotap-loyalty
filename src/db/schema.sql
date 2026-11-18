@@ -126,6 +126,21 @@ alter table negocios add column if not exists sorpresas_probabilidad numeric(4, 
 alter table negocios add column if not exists sorpresas_premios jsonb not null default '[]';
 alter table negocios add column if not exists sorpresas_tope_mes integer check (sorpresas_tope_mes > 0);
 alter table negocios add column if not exists sorpresa_estampa_url text;
+-- Prueba gratuita: hasta cuándo. Al vencer, el worker desactiva el negocio (el valor se
+-- conserva para mostrar «Prueba vencida»). null = sin prueba.
+alter table negocios add column if not exists prueba_hasta timestamptz;
+-- Temporada festiva: la festividad elegida y sus fechas (días en Costa Rica; sin fecha =
+-- sin límite por ese lado). Mientras está vigente, la tarjeta usa la estampa y el fondo de
+-- la festividad (y sus colores, si festivo_colores). festivos_marca: logo, estampa o fondo
+-- propios del negocio para cada festividad ({"navidad": {"logo_url": …}}).
+-- festivo_sincronizado: la festividad que ya tienen las tarjetas (el worker las refresca al cambiar).
+alter table negocios add column if not exists festivo text
+  check (festivo in ('navidad', 'san_valentin', 'madres', 'independencia', 'halloween'));
+alter table negocios add column if not exists festivo_inicio date;
+alter table negocios add column if not exists festivo_fin date;
+alter table negocios add column if not exists festivo_colores boolean not null default false;
+alter table negocios add column if not exists festivos_marca jsonb not null default '{}';
+alter table negocios add column if not exists festivo_sincronizado text;
 
 -- =========================================================
 -- STAFF (usuarios del negocio que suman sellos)
@@ -308,7 +323,8 @@ select n.id, n.nombre, n.slug, n.logo_url, n.color_primario, n.color_secundario,
        n.estampa_final_url, n.tipo_programa, n.colones_por_punto, n.premios_puntos, n.puntos_factura_obligatoria,
        n.puntos_tope_compra, n.puntos_espera_minutos, n.cashback_porcentaje, n.cashback_minimo, n.cashback_texto_franja,
        n.sorpresas_activas, n.sorpresas_probabilidad, n.sorpresas_premios, n.sorpresas_tope_mes,
-       n.sorpresa_estampa_url
+       n.sorpresa_estampa_url, n.prueba_hasta, n.festivo, n.festivo_inicio, n.festivo_fin, n.festivo_colores,
+       n.festivos_marca
 from negocios n;
 
 -- =========================================================

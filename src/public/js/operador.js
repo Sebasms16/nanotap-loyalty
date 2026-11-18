@@ -103,13 +103,15 @@
         await cargarNegocios();
       } catch (e) { toast(e.message, 'error'); }
     });
+    const prueba = estadoPrueba(n);
     return el('tr', {},
       el('td', {}, el('strong', {}, n.nombre)),
       el('td', { class: 'codigo' }, n.slug),
       el('td', {}, String(n.total_clientes)),
       el('td', {}, String(n.total_staff)),
       el('td', {}, `${n.sellos_para_premio} sellos → ${n.descripcion_premio}`),
-      el('td', {}, el('span', { class: `insignia ${n.activo ? 'si' : 'no'}` }, n.activo ? 'Activo' : 'Inactivo')),
+      el('td', {}, el('span', { class: `insignia ${n.activo ? 'si' : 'no'}` }, n.activo ? 'Activo' : 'Inactivo'),
+        prueba ? el('span', { class: `insignia ${prueba.color}`, style: 'margin-left:0.3rem' }, prueba.corto) : null),
       el('td', {},
         el('button', { class: 'boton chico', type: 'button', onclick: () => abrirDetalle(n) }, 'Abrir'),
         el('button', { class: 'boton chico secundario', type: 'button', onclick: () => abrirFormNegocio(n) }, 'Editar'),
@@ -148,12 +150,39 @@
     return { color, texto: partes.join(' y '), dias };
   }
 
+  // Prueba gratuita: cuánto le queda (o si ya venció). null = sin prueba.
+  function estadoPrueba(n) {
+    if (!n.prueba_hasta) return null;
+    const fin = new Date(n.prueba_hasta);
+    const ms = fin - Date.now();
+    const hasta = fin.toLocaleDateString('es-CR', { day: 'numeric', month: 'short' });
+    if (ms <= 0) return { vencida: true, color: 'no', corto: 'Prueba vencida', largo: `Venció el ${hasta}` };
+    const dias = Math.ceil(ms / DIA_MS);
+    return { vencida: false, color: dias <= 2 ? 'aviso' : 'si', corto: `Prueba · ${plural(dias, 'día', 'días')}`,
+      largo: `Hasta el ${hasta} (${dias === 1 ? 'queda 1 día' : `quedan ${dias} días`})` };
+  }
+
+  function celdaPrueba(n, guardar) {
+    const prueba = estadoPrueba(n);
+    const dias = el('select', { 'aria-label': `Días de prueba de ${n.nombre}` },
+      ...[3, 7, 14, 30].map((d) => el('option', { value: String(d) }, plural(d, 'día', 'días'))));
+    dias.value = '7';
+    const dar = el('button', { class: 'boton chico secundario', type: 'button' }, prueba && !prueba.vencida ? 'Extender' : 'Dar prueba');
+    dar.addEventListener('click', () => guardar({ prueba_dias: Number(dias.value) },
+      `Prueba gratuita de ${plural(Number(dias.value), 'día', 'días')}: el negocio queda activo`));
+    const pago = prueba ? botonConfirmar('Ya pagó', 'Confirmar: quitar el límite',
+      () => guardar({ prueba_hasta: null, ...(prueba.vencida ? { activo: true } : {}) }, 'Listo: el negocio sigue activo sin límite'), '') : null;
+    return el('td', {},
+      prueba ? el('div', {}, el('span', { class: `insignia ${prueba.color}` }, prueba.corto), ' ', el('span', { class: 'suave' }, prueba.largo)) : null,
+      el('div', { class: 'fila', style: 'gap:0.4rem;margin-top:0.3rem;flex-wrap:nowrap' }, dias, dar, pago));
+  }
+
   function pintarPagos() {
     // Primero los que vencen antes; los que no tienen suscripción anotada, al final.
     const orden = [...negocios].sort((a, b) => (a.suscripcion_vence || '9999').localeCompare(b.suscripcion_vence || '9999')
       || a.nombre.localeCompare(b.nombre));
     $('#tabla-pagos').replaceChildren(...(orden.length ? orden.map(filaPago)
-      : [el('tr', {}, el('td', { colspan: 6, class: 'suave' }, 'Todavía no hay negocios.'))]));
+      : [el('tr', {}, el('td', { colspan: 7, class: 'suave' }, 'Todavía no hay negocios.'))]));
   }
 
   function filaPago(n) {
@@ -188,7 +217,8 @@
       el('td', {}, n.suscripcion_vence
         ? botonConfirmar('Renovar', `Confirmar: desde el ${diaCorto(n.suscripcion_vence)}`,
           () => guardar({ suscripcion_inicio: n.suscripcion_vence }, `Renovado: nuevo período desde el ${diaCorto(n.suscripcion_vence)}`), '')
-        : null));
+        : null),
+      celdaPrueba(n, guardar));
   }
 
   function mostrarMiniatura(selector, url) {
@@ -257,6 +287,7 @@
     $('#n-temporada-meses').value = String(n?.temporada_meses || 3);
     $('#n-temporada-inicio').value = n?.temporada_inicio || primerDiaDelMes();
     mostrarNiveles();
+    abrirFestivo(n);
     $('#n-reglas').value = (n?.reglas_lista || []).join('\n');
     reglasAlAbrir = $('#n-reglas').value;
     $('#n-logo-aviso').hidden = true;
@@ -309,6 +340,109 @@
     return datos.negocio;
   }
   const subirImagen = (negocioId, tipo, archivo) => subirArchivo(`/api/negocios/${negocioId}/imagenes/${tipo}`, archivo);
+
+  // --- Temporada festiva -----------------------------------------------------
+  // Las festividades vienen del servidor (services/festivos.service.js) con sus fechas
+  // sugeridas y colores. El negocio puede tener logo, estampa o fondo propios por festividad.
+  let catalogoFestivos = [];
+  async function cargarFestivos() {
+    try {
+      catalogoFestivos = (await llamar('/api/operador/festivos')).festivos;
+    } catch { catalogoFestivos = []; }
+    $('#n-festivo').replaceChildren(el('option', { value: '' }, 'Ninguna'),
+      ...catalogoFestivos.map((f) => el('option', { value: f.clave }, f.nombre)));
+  }
+  const TIPOS_FESTIVO = ['sello', 'fondo', 'logo'];
+  const festivoElegido = () => catalogoFestivos.find((f) => f.clave === $('#n-festivo').value) || null;
+  const bloqueFestivo = (tipo) => document.querySelector(`[data-festivo-tipo="${tipo}"]`);
+  const archivoFestivo = (tipo) => bloqueFestivo(tipo).querySelector('input[type=file]').files[0] || null;
+  const quitarFestivo = (tipo) => bloqueFestivo(tipo).querySelector('[data-festivo-quitar]').checked;
+  const propiaFestiva = (tipo) => {
+    const f = festivoElegido();
+    return (f && editando?.festivos_marca?.[f.clave]?.[`${tipo}_url`]) || null;
+  };
+  // La festividad que se muestra en la vista previa (si está elegida y marcada "Ver").
+  const festivoEnVista = () => ($('#n-festivo-ver').checked ? festivoElegido() : null);
+  const hoyTexto = () => {
+    const h = new Date();
+    return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
+  };
+  const urlsFestivas = {};
+
+  // sugerir: al cambiar de festividad, pone sus fechas sugeridas (la próxima temporada).
+  function mostrarFestivo({ sugerir = false } = {}) {
+    const f = festivoElegido();
+    $('#n-festivo-config').hidden = !f;
+    if (!f) return;
+    if (sugerir && f.sugerencia) {
+      $('#n-festivo-inicio').value = f.sugerencia.inicio;
+      $('#n-festivo-fin').value = f.sugerencia.fin;
+    }
+    $('#n-festivo-muestras').replaceChildren(...['tarjeta', 'texto', 'fondo'].map((k) => el('i', { style: `background:${f.colores[k]}` })));
+    for (const tipo of TIPOS_FESTIVO) {
+      const bloque = bloqueFestivo(tipo);
+      const propia = propiaFestiva(tipo);
+      const archivo = archivoFestivo(tipo);
+      if (urlsFestivas[tipo]) URL.revokeObjectURL(urlsFestivas[tipo]);
+      urlsFestivas[tipo] = archivo ? URL.createObjectURL(archivo) : null;
+      const deLaFestividad = tipo === 'logo' ? (editando?.logo_url || '') : `/img/festivos/${f.clave}/${tipo}.png`;
+      const url = urlsFestivas[tipo] || (!quitarFestivo(tipo) && propia) || deLaFestividad;
+      const img = bloque.querySelector('[data-festivo-miniatura]');
+      img.hidden = !url;
+      if (url) img.src = url;
+      bloque.querySelector('[data-festivo-quitar-fila]').hidden = !propia;
+    }
+    const hoy = hoyTexto();
+    const inicio = $('#n-festivo-inicio').value;
+    const fin = $('#n-festivo-fin').value;
+    let estado;
+    if (inicio && fin && fin < inicio) estado = 'La fecha «Hasta» es antes de «Desde».';
+    else if (inicio && hoy < inicio) estado = `Empieza el ${diaCorto(inicio)}${fin ? ` y termina el ${diaCorto(fin)}` : ''}. Hasta entonces, la tarjeta se ve normal.`;
+    else if (fin && hoy > fin) estado = `Ya terminó (${diaCorto(fin)}): la tarjeta se ve normal.`;
+    else estado = `Vigente: la tarjeta se viste de ${f.nombre}${fin ? ` hasta el ${diaCorto(fin)}` : ' (sin fecha de fin)'}.`;
+    $('#n-festivo-estado').textContent = estado;
+  }
+
+  function abrirFestivo(n) {
+    $('#n-festivo').value = n?.festivo || '';
+    $('#n-festivo-inicio').value = n?.festivo_inicio || '';
+    $('#n-festivo-fin').value = n?.festivo_fin || '';
+    $('#n-festivo-colores').checked = Boolean(n?.festivo_colores);
+    $('#n-festivo-ver').checked = true;
+    for (const tipo of TIPOS_FESTIVO) {
+      bloqueFestivo(tipo).querySelector('input[type=file]').value = '';
+      bloqueFestivo(tipo).querySelector('[data-festivo-quitar]').checked = false;
+    }
+    mostrarFestivo();
+  }
+
+  const datosDeFestivo = () => ({
+    festivo: $('#n-festivo').value || null,
+    festivo_inicio: $('#n-festivo').value ? $('#n-festivo-inicio').value || null : null,
+    festivo_fin: $('#n-festivo').value ? $('#n-festivo-fin').value || null : null,
+    festivo_colores: Boolean($('#n-festivo').value) && $('#n-festivo-colores').checked,
+  });
+
+  // Después de guardar: sube o quita el logo, la estampa y el fondo propios de la festividad.
+  async function guardarImagenesFestivas(negocio) {
+    const f = festivoElegido();
+    if (!f) return negocio;
+    let actual = negocio;
+    for (const tipo of TIPOS_FESTIVO) {
+      const ruta = `/api/negocios/${negocio.id}/festivos/${f.clave}/${tipo}`;
+      const archivo = archivoFestivo(tipo);
+      if (archivo) actual = await subirArchivo(ruta, archivo);
+      else if (quitarFestivo(tipo) && propiaFestiva(tipo)) actual = (await llamar(ruta, { metodo: 'DELETE' })).negocio;
+    }
+    return actual;
+  }
+
+  $('#n-festivo').addEventListener('change', () => { mostrarFestivo({ sugerir: true }); actualizarVistaPrevia(); });
+  for (const id of ['#n-festivo-inicio', '#n-festivo-fin']) $(id).addEventListener('change', () => mostrarFestivo());
+  for (const tipo of TIPOS_FESTIVO) {
+    bloqueFestivo(tipo).querySelector('input[type=file]').addEventListener('change', () => { mostrarFestivo(); actualizarVistaPrevia(); });
+    bloqueFestivo(tipo).querySelector('[data-festivo-quitar]').addEventListener('change', () => { mostrarFestivo(); actualizarVistaPrevia(); });
+  }
 
   // --- Niveles por temporada -----------------------------------------------------
   // Mismos niveles y valores por defecto que el servidor (services/niveles.service.js).
@@ -799,8 +933,11 @@
     $('#n-prev-llenos-valor').textContent = conCashback ? `₡${numeroCR(llenos)}`
       : conPuntos ? `${numeroCR(llenos)} puntos` : `${llenos} de ${total}`;
     const premio = $('#n-premio').value.trim() || 'Premio';
-    const fondo = $('#n-primario').value;
-    const texto = $('#n-secundario').value;
+    // Con una festividad en la vista previa (y sus colores marcados), la tarjeta va con sus colores.
+    const fest = festivoEnVista();
+    const coloresFestivos = fest && $('#n-festivo-colores').checked ? fest.colores : null;
+    const fondo = coloresFestivos ? coloresFestivos.tarjeta : $('#n-primario').value;
+    const texto = coloresFestivos ? coloresFestivos.texto : $('#n-secundario').value;
     const faltan = total - llenos;
 
     const ios = $('#tarjeta-ios');
@@ -865,7 +1002,9 @@
     const archivoLogo = $('#n-logo').files[0];
     if (urlLogoPrevia) URL.revokeObjectURL(urlLogoPrevia);
     urlLogoPrevia = archivoLogo ? URL.createObjectURL(archivoLogo) : null;
-    const logo = urlLogoPrevia || editando?.logo_url || null;
+    // Con la festividad en la vista previa, su logo propio (el elegido o el guardado), si tiene.
+    const logoFestivo = fest ? (urlsFestivas.logo || (!quitarFestivo('logo') && propiaFestiva('logo'))) : null;
+    const logo = logoFestivo || urlLogoPrevia || editando?.logo_url || null;
     const logoIos = document.querySelector('.vista-tarjeta [data-logo]');
     logoIos.hidden = !logo;
     if (logo && logoIos.getAttribute('src') !== logo) logoIos.src = logo;
@@ -961,7 +1100,12 @@
     const final = cambiosFinal();
     const archivos = [['logo', $('#n-logo').files[0]], ['sello', $('#n-sello').files[0]], ['fondo', $('#n-fondo-foto').files[0]],
       ['final', final.archivo], ['sorpresa', $('#n-sorpresa').files[0]], ...nuevas.map(([posicion, { archivo }]) => [posicion, archivo])].filter(([, archivo]) => archivo);
+    const fest = festivoEnVista();
+    if (fest) {
+      for (const tipo of ['sello', 'fondo']) if (archivoFestivo(tipo)) archivos.push([`festivo_${tipo}`, archivoFestivo(tipo)]);
+    }
     const quitar = [...quitadas];
+    if (fest) for (const tipo of ['sello', 'fondo']) if (quitarFestivo(tipo)) quitar.push(`festivo_${tipo}`);
     if ($('#n-sello-quitar').checked) quitar.push('sello');
     if (final.quitar) quitar.push('final');
     if ($('#n-fondo-quitar').checked) quitar.push('fondo');
@@ -969,7 +1113,7 @@
 
     const numero = ++pedidoTira;
     const partes = await Promise.all(archivos.map(async ([nombre, archivo]) => [nombre,
-      await (nombre === 'fondo' ? reducir(archivo, { maximo: 1000, tipo: 'image/jpeg' }) : reducir(archivo))]));
+      await (['fondo', 'festivo_fondo'].includes(nombre) ? reducir(archivo, { maximo: 1000, tipo: 'image/jpeg' }) : reducir(archivo))]));
     if (numero !== pedidoTira) return;
     const parametros = new URLSearchParams({
       total, llenos, fondo: fondoSellos.slice(1), color: texto.slice(1), tarjeta: $('#n-primario').value.slice(1),
@@ -982,6 +1126,8 @@
       texto: tipoPrograma() === 'cashback' && !textoEnFranja() ? '0' : '',
       sorpresa: posicionSorpresaPrevia(llenos),
       nivel: nivelesActivos() ? 'bronce' : '', // la insignia del nivel inicial, como en la tarjeta
+      festivo: fest?.clave || '',
+      festivo_colores: fest && $('#n-festivo-colores').checked ? '1' : '',
       quitar: quitar.join(','),
       partes: partes.map(([nombre, png]) => `${nombre}:${png.size}`).join(','),
     });
@@ -1028,6 +1174,7 @@
       ...datosDeSorpresas(),
       inactividad_meses: $('#n-inactividad-activa').checked ? mesesInactividad() : null,
       fondo_estampas_efecto: $('#n-fondo-efecto').value,
+      ...datosDeFestivo(),
     };
     if ($('#n-sello-quitar').checked) cuerpo.sello_url = null;
     if ($('#n-sorpresa-quitar').checked && !$('#n-sorpresa').files[0]) cuerpo.sorpresa_estampa_url = null;
@@ -1050,6 +1197,7 @@
       if ($('#n-sorpresa').files[0]) negocio = await subirImagen(negocio.id, 'sorpresa', $('#n-sorpresa').files[0]);
       if (fondo) negocio = await subirImagen(negocio.id, 'fondo', fondo);
       negocio = await guardarEstampas(negocio);
+      negocio = await guardarImagenesFestivas(negocio);
       toast(editando ? 'Guardado. Las tarjetas se actualizan en unos minutos.' : `Negocio creado. Inscripción: ${r.url_inscripcion}`, 'exito');
       await cargarNegocios();
       // Queda abierto con la vista previa nueva (la lista trae las reglas vigentes).
@@ -1223,7 +1371,7 @@
     $('#vista-login').hidden = true;
     $('#vista-panel').hidden = false;
     try {
-      await Promise.all([cargarEstado(), cargarNegocios()]);
+      await Promise.all([cargarEstado(), cargarNegocios(), cargarFestivos()]);
     } catch (e) {
       mensaje($('#error'), e.message);
     }

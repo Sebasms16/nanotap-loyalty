@@ -415,3 +415,11 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .catalogo-editor { display: grid; gap: 0.5rem; margin-bottom: 0.6rem; }
 .fila-catalogo { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem auto; gap: 0.5rem; align-items: center; }
 .fila-catalogo input { margin: 0; }
+
+/* Temporada festiva (panel del operador) */
+.festivo-imagenes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+.festivo-imagenes .campo { margin: 0; }
+.festivo-imagenes input[type=file] { max-width: 100%; font-size: 0.8rem; }
+.muestras-color { display: inline-flex; gap: 0.2rem; vertical-align: middle; margin-left: 0.3rem; }
+.muestras-color i { width: 0.95rem; height: 0.95rem; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }
+@media (max-width: 40rem) { .festivo-imagenes { grid-template-columns: 1fr; } }

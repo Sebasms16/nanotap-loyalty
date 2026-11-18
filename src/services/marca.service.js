@@ -10,6 +10,7 @@ const imagen = require('./imagen.service');
 const puntos = require('./puntos.service');
 const cashback = require('./cashback.service');
 const insignias = require('./insignias.service');
+const festivos = require('./festivos.service');
 const log = require('../utils/logger');
 const { errorDb } = require('../utils/errores');
 
@@ -28,8 +29,7 @@ async function asegurarBucket() {
 
 // Guarda la imagen (PNG; la foto de fondo, JPG) y devuelve su URL pública. Cada subida
 // usa un nombre nuevo para que Apple y Google no sigan mostrando la versión anterior desde su caché.
-async function guardarPng(negocioId, nombre, buffer) {
-  const foto = nombre === 'fondo';
+async function guardarPng(negocioId, nombre, buffer, { foto = nombre === 'fondo' } = {}) {
   const archivo = await (foto ? estampas.normalizarFoto(buffer) : estampas.normalizarImagen(buffer));
   await asegurarBucket();
   const ruta = `${negocioId}/${nombre}-${Date.now()}.${foto ? 'jpg' : 'png'}`;
@@ -75,6 +75,29 @@ async function subirEstampa(negocioId, posicion, buffer) {
 
 const quitarEstampa = (negocioId, posicion) => ponerEstampa(negocioId, posicion, null);
 
+// Logo, estampa o fondo propios del negocio para una festividad (festivos_marca[clave]).
+// url null = quitarlo y volver a usar el de la festividad (o el logo de siempre).
+async function ponerImagenFestiva(negocioId, clave, tipo, url) {
+  const { data: actual, error } = await supabase.from('negocios').select('festivos_marca').eq('id', negocioId).maybeSingle();
+  if (error) throw errorDb(error, 'leer imágenes festivas del negocio');
+  if (!actual) return null;
+  const todas = actual.festivos_marca && typeof actual.festivos_marca === 'object' ? { ...actual.festivos_marca } : {};
+  const propias = { ...(todas[clave] || {}) };
+  if (url) propias[`${tipo}_url`] = url;
+  else delete propias[`${tipo}_url`];
+  if (Object.keys(propias).length) todas[clave] = propias;
+  else delete todas[clave];
+  return actualizarNegocio(negocioId, { festivos_marca: todas });
+}
+
+async function subirImagenFestiva(negocioId, clave, tipo, buffer) {
+  const { url, bytes } = await guardarPng(negocioId, `festivo-${clave}-${tipo}`, buffer, { foto: tipo === 'fondo' });
+  const data = await ponerImagenFestiva(negocioId, clave, tipo, url);
+  log.info('imagen festiva subida', { negocio_id: negocioId, operacion: 'subir_imagen', tipo: `festivo:${clave}:${tipo}`, bytes });
+  return data;
+}
+const quitarImagenFestiva = (negocioId, clave, tipo) => ponerImagenFestiva(negocioId, clave, tipo, null);
+
 // Descarga imágenes remotas (logos en Storage) con caché de 1 hora por URL.
 // Si recibe un Buffer lo devuelve tal cual: la vista previa del panel pone así
 // los archivos que el operador eligió pero todavía no guardó.
@@ -82,6 +105,9 @@ const remotas = new Map();
 async function cargarImagen(url, contexto = {}) {
   if (!url) return null;
   if (Buffer.isBuffer(url)) return url;
+  // Estampa o fondo de una festividad: se dibujan aquí, no se descargan.
+  const festiva = festivos.imagenDeUrl(url);
+  if (festiva) return festiva;
   const guardada = remotas.get(url);
   if (guardada && Date.now() - guardada.en < 60 * 60 * 1000) return guardada.buffer;
   let buffer = null;
@@ -100,7 +126,8 @@ async function cargarImagen(url, contexto = {}) {
 // Si el logo del negocio es alargado (ver estampas.PROPORCION_ANCHO). Se recuerda
 // por URL: cada logo subido tiene una URL nueva, así que no cambia sin cambiarla.
 const logosAnchos = new Map();
-async function logoEsAncho(negocio) {
+async function logoEsAncho(negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   if (!negocio.logo_url) return false;
   if (logosAnchos.has(negocio.logo_url)) return logosAnchos.get(negocio.logo_url);
   const logo = await cargarImagen(negocio.logo_url, { negocio_id: negocio.id });
@@ -122,7 +149,9 @@ const estampasPropias = (negocio) => (Array.isArray(negocio.estampas_urls) ? neg
 const VERSION_DIBUJO = 3;
 
 // Cambia cuando cambia algo que se ve en la tira: sirve para invalidar cachés.
-function versionTira(negocio) {
+// Con la festividad vigente encima: la estampa y el fondo festivos cambian la versión.
+function versionTira(negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   return crypto.createHash('sha1')
     .update([VERSION_DIBUJO, negocio.sello_url, negocio.logo_url, fondoSellos(negocio), negocio.color_secundario, negocio.sellos_para_premio,
       JSON.stringify(estampasPropias(negocio)), negocio.estampas_pendientes,
@@ -138,7 +167,8 @@ function versionTira(negocio) {
     .digest('hex').slice(0, 10);
 }
 
-function versionLogo(negocio) {
+function versionLogo(negocioDado) {
+  const negocio = festivos.aplicar(negocioDado);
   return crypto.createHash('sha1').update([VERSION_DIBUJO, negocio.logo_url, negocio.color_primario].join('|'))
     .digest('hex').slice(0, 10);
 }
@@ -187,8 +217,9 @@ async function fondoDelNegocio(negocio, { ancho, alto }) {
 // sorpresa: la estampa (1 = la primera) en la que el cliente ganó un premio sorpresa en
 // esta tarjeta; se dibuja con la imagen de la estampa sorpresa, si el negocio subió una.
 // nivel: la clave del nivel del cliente (bronce, plata, oro, diamante); su insignia va en la esquina.
+// Con una festividad vigente, la franja va con su estampa y su fondo.
 async function tiraDelNegocio(negocio, llenos, { nivel = null, ...opciones } = {}) {
-  const tira = await dibujarTira(negocio, llenos, opciones);
+  const tira = await dibujarTira(festivos.aplicar(negocio), llenos, opciones);
   return nivel ? insignias.enFranja(tira, nivel) : tira;
 }
 
@@ -235,5 +266,5 @@ async function dibujarTira(negocio, llenos, { ancho = 750, alto = 246, sorpresa 
 }
 
 module.exports = {
-  subirImagen, subirEstampa, quitarEstampa, cargarImagen, logoEsAncho, tiraDelNegocio, versionTira, versionLogo, TIPOS,
+  subirImagen, subirEstampa, quitarEstampa, subirImagenFestiva, quitarImagenFestiva, cargarImagen, logoEsAncho, tiraDelNegocio, versionTira, versionLogo, TIPOS,
 };
