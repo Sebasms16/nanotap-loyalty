@@ -162,6 +162,14 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
   }
   const catalogo = conPuntos && puntos.catalogo(negocio);
   pkpass.backFields.push(
+    // Mensajes del negocio: el campo existe siempre que el negocio los use, así el iPhone ve el
+    // cambio de valor y muestra la notificación con el texto (changeMessage "%@").
+    ...(negocio.notificaciones_activas || negocio.mensaje_actual ? [{
+      key: 'mensaje_negocio',
+      label: `Mensaje de ${negocio.nombre}`,
+      value: negocio.mensaje_actual || 'Sin mensajes por ahora',
+      ...(negocio.mensaje_actual ? { changeMessage: '%@' } : {}),
+    }] : []),
     { key: 'cliente', label: 'Cliente', value: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' ') },
     ...(catalogo?.length ? [{
       key: 'catalogo',

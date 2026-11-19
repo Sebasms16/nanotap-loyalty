@@ -207,6 +207,8 @@ function datosNegocio(cuerpo, { parcial }) {
     throw new HttpError(400, 'La temporada festiva debe terminar después de empezar.');
   }
   if (cuerpo.festivo_colores !== undefined) d.festivo_colores = Boolean(cuerpo.festivo_colores);
+  // Mensajes a los clientes: si el negocio puede enviar notificaciones masivas desde su panel.
+  if (cuerpo.notificaciones_activas !== undefined) d.notificaciones_activas = Boolean(cuerpo.notificaciones_activas);
   // Prueba gratuita: N días desde hoy (el negocio queda activo y se desactiva solo al vencer).
   // prueba_hasta null = quitar el límite (por ejemplo, porque ya pagó).
   if (cuerpo.prueba_dias !== undefined) {
@@ -289,7 +291,7 @@ router.patch('/:id', requiereOperador, async (req, res) => {
     'niveles_activos', 'niveles', 'temporada_meses', 'temporada_inicio', 'inactividad_meses',
     'fondo_estampas_url', 'fondo_estampas_efecto', 'tipo_programa', 'colones_por_punto', 'premios_puntos',
     'puntos_factura_obligatoria', 'cashback_porcentaje', 'cashback_minimo', 'cashback_texto_franja',
-    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', ...CAMPOS_FESTIVO].some((k) => k in datos);
+    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', 'notificaciones_activas', ...CAMPOS_FESTIVO].some((k) => k in datos);
   const tarjetasEnCola = afectaTarjeta ? await refrescarTarjetas(data.id) : 0;
   log.info('negocio editado', { negocio_id: data.id, operacion: 'editar_negocio', campos: Object.keys(datos), tarjetasEnCola });
   res.json({ negocio: data, tarjetas_en_cola: tarjetasEnCola });

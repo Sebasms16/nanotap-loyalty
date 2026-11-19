@@ -11,6 +11,7 @@ const apnsPush = require('./apnsPush.service');
 const niveles = require('./niveles.service');
 const inactividad = require('./inactividad.service');
 const festivos = require('./festivos.service');
+const notificaciones = require('./notificaciones.service');
 const log = require('../utils/logger');
 const { errorDb } = require('../utils/errores');
 
@@ -199,6 +200,8 @@ function iniciarWorker() {
   cadaCierto(INTERVALO_TEMPORADAS_MS, 'revisión de temporadas', revisarTemporadas)();
   cadaCierto(INTERVALO_TEMPORADAS_MS, 'revisión de temporadas festivas', revisarFestivos)();
   cadaCierto(INTERVALO_TEMPORADAS_MS, 'vencimiento de pruebas gratuitas', vencerPruebas)();
+  // Mensajes a los clientes programados: se revisan cada minuto.
+  cadaCierto(60 * 1000, 'mensajes programados', notificaciones.procesarPendientes)();
   // Las tarjetas reiniciadas quedan en la cola: el worker de wallets las actualiza.
   cadaCierto(INTERVALO_INACTIVIDAD_MS, 'reinicio por inactividad', inactividad.reiniciarInactivos)();
   cadaCierto(INTERVALO_WORKER_MS, 'worker de wallets', procesarPendientes);

@@ -288,6 +288,7 @@
     $('#n-temporada-inicio').value = n?.temporada_inicio || primerDiaDelMes();
     mostrarNiveles();
     abrirFestivo(n);
+    $('#n-notificaciones').checked = Boolean(n?.notificaciones_activas);
     $('#n-reglas').value = (n?.reglas_lista || []).join('\n');
     reglasAlAbrir = $('#n-reglas').value;
     $('#n-logo-aviso').hidden = true;
@@ -1175,6 +1176,7 @@
       inactividad_meses: $('#n-inactividad-activa').checked ? mesesInactividad() : null,
       fondo_estampas_efecto: $('#n-fondo-efecto').value,
       ...datosDeFestivo(),
+      notificaciones_activas: $('#n-notificaciones').checked,
     };
     if ($('#n-sello-quitar').checked) cuerpo.sello_url = null;
     if ($('#n-sorpresa-quitar').checked && !$('#n-sorpresa').files[0]) cuerpo.sorpresa_estampa_url = null;

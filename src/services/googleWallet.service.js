@@ -264,6 +264,20 @@ async function actualizarObjeto(clienteDb, negocioDado) {
   }
 }
 
+// Mensaje del negocio a una tarjeta (notificaciones masivas): TEXT_AND_NOTIFY hace que el
+// teléfono muestre un aviso. Si la tarjeta ya no existe en Google (404), no hay a quién avisar.
+async function enviarMensaje(clienteId, negocio, { id, titulo, mensaje }) {
+  const contexto = { negocio_id: negocio.id, cliente_id: clienteId, notificacion_id: id };
+  try {
+    await llamar('loyaltyobject.addmessage', contexto, () => cliente().loyaltyobject.addmessage({
+      resourceId: idObjeto(clienteId),
+      requestBody: { message: { id: `mensaje-${id}`, header: titulo || negocio.nombre, body: mensaje, messageType: 'TEXT_AND_NOTIFY' } },
+    }));
+  } catch (error) {
+    if (statusDe(error) !== 404) throw error;
+  }
+}
+
 // Ley 8968: al eliminar un cliente, la tarjeta queda inactiva y sin su nombre.
 async function inactivarObjeto(objectId, contexto) {
   await llamar('loyaltyobject.patch', contexto, () =>
@@ -292,5 +306,5 @@ function linkGuardar(objectId) {
 }
 
 module.exports = {
-  asegurarObjeto, actualizarObjeto, inactivarObjeto, linkGuardar, idObjeto, construirObjeto, construirClase,
+  asegurarObjeto, actualizarObjeto, inactivarObjeto, enviarMensaje, linkGuardar, idObjeto, construirObjeto, construirClase,
 };

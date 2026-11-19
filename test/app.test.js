@@ -79,6 +79,11 @@ test('rutas de staff exigen sesión', async () => {
   assert.equal((await pedir('/api/negocios/podosport/clientes/export')).status, 401);
   const tokenFalso = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2wiOiJzdGFmZiJ9.firma-falsa';
   assert.equal((await pedir('/api/staff/yo', { headers: { Authorization: `Bearer ${tokenFalso}` } })).status, 401);
+  // Mensajes a los clientes: la página existe y la API exige sesión.
+  assert.equal((await pedir('/staff/mensajes')).status, 200);
+  assert.equal((await pedir('/api/staff/notificaciones')).status, 401);
+  assert.equal((await pedir('/api/staff/notificaciones', json({ mensaje: 'Hola' }))).status, 401);
+  assert.equal((await pedir('/api/staff/notificaciones/x', { method: 'DELETE' })).status, 401);
 });
 
 test('operador: login y validaciones de alta de negocio', async () => {

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es-CR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a1a2e">
+  <title>Mensajes a sus clientes</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="barra">
+    <span class="titulo" id="titulo">Mensajes</span>
+    <div class="fila" style="gap:0.5rem">
+      <a class="boton chico" href="/staff/panel">Volver al escáner</a>
+      <button class="boton chico" id="salir" type="button">Salir</button>
+    </div>
+  </div>
+
+  <main class="contenedor">
+    <div id="error" class="mensaje error" hidden></div>
+
+    <section class="tarjeta" id="no-activas" hidden>
+      <h2>Mensajes a sus clientes</h2>
+      <p>Con esta función puede enviar avisos a sus clientes directamente a su tarjeta (hasta 4 al mes). Todavía no está
+        activada para su negocio: escríbale a Nanotap para activarla.</p>
+    </section>
+
+    <form id="form-mensaje" class="tarjeta" novalidate hidden>
+      <h2>Nuevo mensaje</h2>
+      <p class="mensaje aviso" id="cupo"></p>
+      <div class="campo">
+        <label for="titulo-msg">Título <span class="opcional">(opcional)</span></label>
+        <input id="titulo-msg" type="text" maxlength="40" autocomplete="off" placeholder="¡Promo de viernes!">
+        <p class="ayuda contador-texto" id="cuenta-titulo"></p>
+      </div>
+      <div class="campo">
+        <label for="texto-msg">Mensaje</label>
+        <textarea id="texto-msg" rows="3" maxlength="150" placeholder="Hoy 2x1 en cafés de 2 a 5 p. m. Muestre su tarjeta en caja."></textarea>
+        <p class="ayuda contador-texto" id="cuenta-texto"></p>
+      </div>
+      <fieldset class="campo">
+        <legend>¿Cuándo?</legend>
+        <label class="casilla"><input type="radio" name="cuando" value="ahora" checked> Enviar ahora</label>
+        <label class="casilla"><input type="radio" name="cuando" value="programar"> Programar fecha y hora</label>
+        <input id="hora" type="datetime-local" hidden>
+      </fieldset>
+
+      <p class="suave" style="margin-bottom:0.4rem">Así lo verán sus clientes:</p>
+      <div class="vista-noti" aria-hidden="true">
+        <img id="noti-logo" alt="">
+        <div><div class="noti-cabeza"><b id="noti-nombre"></b><span id="noti-cuando">ahora</span></div><div id="noti-texto"></div></div>
+      </div>
+      <p class="ayuda">Llega como notificación a quienes tienen la tarjeta guardada en Apple Wallet o Google Wallet
+        (<strong id="tarjetas">0</strong> tarjetas) y queda en el reverso de la tarjeta. Úselos para avisos que les sirvan:
+        promociones, horarios especiales o novedades. Máximo uno por día.</p>
+      <div id="error-form" class="mensaje error" hidden></div>
+      <button class="boton bloque grande" id="enviar" type="submit">Enviar ahora</button>
+    </form>
+
+    <section class="tarjeta" id="historial" hidden>
+      <h2>Mensajes enviados y programados</h2>
+      <div id="lista"></div>
+    </section>
+  </main>
+  <script src="/js/comun.js"></script>
+  <script src="/js/staff-mensajes.js"></script>
+</body>
+</html>

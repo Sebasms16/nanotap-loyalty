@@ -843,3 +843,49 @@ test('temporada festiva: imágenes propias, versión de la tira y franja', async
   const [sin, con] = await Promise.all([marca.tiraDelNegocio(base, 3), marca.tiraDelNegocio(navidad, 3)]);
   assert.ok(!sin.equals(con), 'la franja se dibuja con la estampa y el fondo de la festividad');
 });
+
+// ---------------------------------------------------------------------------
+// Mensajes a los clientes
+// ---------------------------------------------------------------------------
+test('mensajes a clientes: validación del texto y de la hora', () => {
+  const notificaciones = require('../src/services/notificaciones.service');
+  const ahora = new Date('2026-11-18T15:00:00Z');
+  const ok = notificaciones.validar({ titulo: '  Promo  de viernes ', mensaje: 'Hoy 2x1   en cafés' }, {}, ahora);
+  assert.equal(ok.titulo, 'Promo de viernes');
+  assert.equal(ok.mensaje, 'Hoy 2x1 en cafés');
+  assert.equal(ok.programada.getTime(), ahora.getTime(), 'sin hora: se envía ya');
+  assert.equal(notificaciones.textoParaTarjeta(ok), 'Promo de viernes: Hoy 2x1 en cafés');
+  const errorDe = (cuerpo, negocio = {}) => { try { notificaciones.validar(cuerpo, negocio, ahora); } catch (e) { return e.message; } return null; };
+  assert.match(errorDe({ mensaje: '   ' }), /Escriba el mensaje/);
+  assert.match(errorDe({ mensaje: 'x'.repeat(151) }), /150/);
+  assert.match(errorDe({ titulo: 't'.repeat(41), mensaje: 'Hola' }), /40/);
+  assert.match(errorDe({ mensaje: 'Hola', programada_para: 'mañana' }), /no son válidas/);
+  assert.match(errorDe({ mensaje: 'Hola', programada_para: '2026-11-18T14:00:00Z' }), /ya pasó/);
+  assert.match(errorDe({ mensaje: 'Hola', programada_para: '2027-02-01T15:00:00Z' }), /60 días/);
+  assert.equal(errorDe({ mensaje: 'Hola', programada_para: '2026-11-20T15:00:00Z' }), null);
+  assert.match(errorDe({ titulo: 'Promo', mensaje: 'Hola' }, { mensaje_actual: 'Promo: Hola' }), /igual al último/);
+  // Mes de Costa Rica: el 30 de noviembre a las 23:00 (CR) todavía es noviembre.
+  const { desde, hasta } = notificaciones.mesCR(new Date('2026-12-01T05:00:00Z'));
+  assert.equal(desde.toISOString(), '2026-11-01T06:00:00.000Z');
+  assert.equal(hasta.toISOString(), '2026-12-01T06:00:00.000Z');
+});
+
+test('mensajes a clientes: el reverso de Apple lleva el mensaje y avisa al cambiar', async () => {
+  const pass = { serial_number: 'serial-msg', auth_token: 'a'.repeat(48), ultima_actualizacion: new Date().toISOString() };
+  const campo = async (neg) => JSON.parse(leerZip(await appleWallet.generarPass({ cliente, negocio: neg, pass }))['pass.json'].toString('utf8'))
+    .storeCard.backFields.find((c) => c.key === 'mensaje_negocio');
+  assert.equal(await campo(negocio), undefined, 'sin la función, no hay campo');
+  const vacio = await campo({ ...negocio, notificaciones_activas: true });
+  assert.equal(vacio.value, 'Sin mensajes por ahora');
+  assert.equal(vacio.changeMessage, undefined);
+  const conMensaje = await campo({ ...negocio, notificaciones_activas: true, mensaje_actual: 'Promo: 2x1 hoy' });
+  assert.equal(conMensaje.value, 'Promo: 2x1 hoy');
+  assert.equal(conMensaje.changeMessage, '%@');
+});
+
+test('mensajes a clientes: título con signo al final, sin dos puntos', () => {
+  const { textoParaTarjeta } = require('../src/services/notificaciones.service');
+  assert.equal(textoParaTarjeta({ titulo: '¡Promo de viernes!', mensaje: 'Hoy 2x1' }), '¡Promo de viernes! Hoy 2x1');
+  assert.equal(textoParaTarjeta({ titulo: 'Aviso', mensaje: 'Cerramos el lunes' }), 'Aviso: Cerramos el lunes');
+  assert.equal(textoParaTarjeta({ titulo: '', mensaje: 'Hola' }), 'Hola');
+});

@@ -7,6 +7,7 @@ const v = require('../utils/validacion');
 const { HttpError, errorDb } = require('../utils/errores');
 const { firmarStaff, requiereStaff, requiereAdministrador, requiereOperador } = require('../middlewares/auth.middleware');
 const analisis = require('../services/analisis.service');
+const notificaciones = require('../services/notificaciones.service');
 const { limiteLogin } = require('../middlewares/limites.middleware');
 
 const router = express.Router();
@@ -57,13 +58,50 @@ router.get('/yo', requiereStaff, async (req, res) => {
   const { data: negocio, error } = await supabase
     .from('negocios')
     .select('slug, nombre, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, '
-      + 'tipo_programa, colones_por_punto, puntos_factura_obligatoria, puntos_tope_compra, cashback_porcentaje, cashback_minimo')
+      + 'tipo_programa, colones_por_punto, puntos_factura_obligatoria, puntos_tope_compra, cashback_porcentaje, cashback_minimo, '
+      + 'notificaciones_activas')
     .eq('id', req.staff.negocio_id).single();
   if (error) throw errorDb(error, 'leer negocio del staff');
   res.json({
     staff: { id: req.staff.id, usuario: req.staff.usuario, nombre: req.staff.nombre, rol: req.staff.rol },
     negocio,
   });
+});
+
+// ---------------------------------------------------------------------------
+// Mensajes a los clientes (notificaciones masivas): solo el administrador, y solo si el
+// operador los activó para el negocio. Hasta notificaciones.POR_MES al mes.
+// ---------------------------------------------------------------------------
+async function negocioConMensajes(req) {
+  const { data, error } = await supabase.from('negocios')
+    .select('id, nombre, logo_url, color_primario, color_secundario, notificaciones_activas, mensaje_actual')
+    .eq('id', req.staff.negocio_id).single();
+  if (error) throw errorDb(error, 'leer negocio para mensajes');
+  return data;
+}
+
+router.get('/notificaciones', requiereAdministrador, async (req, res) => {
+  const negocio = await negocioConMensajes(req);
+  res.json({
+    activas: negocio.notificaciones_activas,
+    negocio: { nombre: negocio.nombre, logo_url: negocio.logo_url, color_primario: negocio.color_primario },
+    ...(negocio.notificaciones_activas ? await notificaciones.resumen(negocio.id) : { lista: [], usadas_mes: 0, por_mes: notificaciones.POR_MES, tarjetas: 0 }),
+  });
+});
+
+router.post('/notificaciones', requiereAdministrador, async (req, res) => {
+  const negocio = await negocioConMensajes(req);
+  const datos = notificaciones.validar(req.body, negocio);
+  const id = await notificaciones.crear(negocio, req.staff.id, datos);
+  // "Enviar ya": no esperar al worker (corre cada minuto).
+  if (datos.programada <= new Date()) setImmediate(() => notificaciones.procesarPendientes().catch(() => {}));
+  res.status(201).json({ id, ...(await notificaciones.resumen(negocio.id)) });
+});
+
+router.delete('/notificaciones/:id', requiereAdministrador, async (req, res) => {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Mensaje no encontrado.');
+  await notificaciones.cancelar(req.staff.negocio_id, req.params.id);
+  res.json(await notificaciones.resumen(req.staff.negocio_id));
 });
 
 // Análisis del negocio: solo el administrador (el dueño). ?periodo=7d|30d|90d|12m
