@@ -889,3 +889,15 @@ test('mensajes a clientes: título con signo al final, sin dos puntos', () => {
   assert.equal(textoParaTarjeta({ titulo: 'Aviso', mensaje: 'Cerramos el lunes' }), 'Aviso: Cerramos el lunes');
   assert.equal(textoParaTarjeta({ titulo: '', mensaje: 'Hola' }), 'Hola');
 });
+
+test('código corto: basta con los 8 caracteres del final, escritos como sea', () => {
+  const { codigoCorto } = require('../src/services/clientes.service');
+  assert.equal(codigoCorto('C8D73F94'), 'C8D73F94');
+  assert.equal(codigoCorto(' c8d7 3f94 '), 'C8D73F94', 'minúsculas y espacios');
+  assert.equal(codigoCorto('C8D-73F94'), 'C8D73F94', 'con guion');
+  assert.equal(codigoCorto('C8D73F9O'), 'C8D73F90', 'la letra O por un cero');
+  assert.equal(codigoCorto('DEM-2026-C8D73F94'), null, 'el código completo se busca tal cual');
+  assert.equal(codigoCorto('22222222-2222-4222-8222-222222222222'), null, 'un id tampoco es código corto');
+  assert.equal(codigoCorto('C8D73F9'), null);
+  assert.equal(codigoCorto('C8D73F9G'), null);
+});

@@ -51,8 +51,25 @@ async function clienteConNegocio(idOCodigo) {
   return data;
 }
 
+// Código escrito a mano: basta con los 8 caracteres del final ("C8D73F94"), porque el staff
+// solo busca en su negocio. Acepta minúsculas, espacios y la letra O por un cero (el código
+// solo usa 0-9 y A-F). Devuelve el código corto, o null si es otra cosa (id o código completo).
+function codigoCorto(texto) {
+  const limpio = String(texto ?? '').toUpperCase().replace(/[\s-]+/g, '').replace(/O/g, '0');
+  return /^[0-9A-F]{8}$/.test(limpio) ? limpio : null;
+}
+
 // RF-04: el staff solo ve clientes de su negocio.
 async function clienteDelStaff(idOCodigo, staff) {
+  const corto = codigoCorto(idOCodigo);
+  if (corto) {
+    const { data, error } = await supabase.from('clientes').select('*, negocio:negocios(*)')
+      .eq('negocio_id', staff.negocio_id).like('codigo_qr', `%-${corto}`).limit(2);
+    if (error) throw errorDb(error, 'buscar cliente por código corto');
+    if (data.length === 1) return data[0];
+    if (data.length > 1) throw new HttpError(409, 'Hay más de una tarjeta con ese final. Escriba el código completo.');
+    throw new HttpError(404, 'No se encontró ningún cliente con ese código.');
+  }
   const cliente = await clienteConNegocio(idOCodigo);
   if (!cliente) throw new HttpError(404, 'No se encontró ningún cliente con ese código.');
   if (cliente.negocio_id !== staff.negocio_id) throw new HttpError(403, 'Este cliente pertenece a otro negocio.');
@@ -250,5 +267,5 @@ async function eliminarCliente(clienteId) {
 }
 
 module.exports = {
-  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, inscribir, tarjetaPorEnlace, eliminarCliente,
+  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, codigoCorto, inscribir, tarjetaPorEnlace, eliminarCliente,
 };
