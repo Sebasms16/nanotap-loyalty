@@ -8,6 +8,7 @@ const { HttpError, errorDb } = require('../utils/errores');
 const { firmarStaff, requiereStaff, requiereAdministrador, requiereOperador } = require('../middlewares/auth.middleware');
 const analisis = require('../services/analisis.service');
 const notificaciones = require('../services/notificaciones.service');
+const ruta = require('../services/ruta.service');
 const { limiteLogin } = require('../middlewares/limites.middleware');
 
 const router = express.Router();
@@ -59,12 +60,15 @@ router.get('/yo', requiereStaff, async (req, res) => {
     .from('negocios')
     .select('slug, nombre, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, '
       + 'tipo_programa, colones_por_punto, puntos_factura_obligatoria, puntos_tope_compra, cashback_porcentaje, cashback_minimo, '
-      + 'notificaciones_activas')
+      + 'notificaciones_activas, ruta_paradas')
     .eq('id', req.staff.negocio_id).single();
   if (error) throw errorDb(error, 'leer negocio del staff');
+  // Ruta: el puesto de este usuario (null = organizador: entrega el premio).
+  const parada = ruta.esRuta(negocio) && req.staff.parada_id ? ruta.porId(negocio, req.staff.parada_id) : null;
+  const { ruta_paradas: paradas, ...resto } = negocio;
   res.json({
-    staff: { id: req.staff.id, usuario: req.staff.usuario, nombre: req.staff.nombre, rol: req.staff.rol },
-    negocio,
+    staff: { id: req.staff.id, usuario: req.staff.usuario, nombre: req.staff.nombre, rol: req.staff.rol, parada },
+    negocio: { ...resto, total_paradas: ruta.esRuta(negocio) ? ruta.paradas(negocio).length : 0 },
   });
 });
 
@@ -104,6 +108,25 @@ router.delete('/notificaciones/:id', requiereAdministrador, async (req, res) => 
   res.json(await notificaciones.resumen(req.staff.negocio_id));
 });
 
+// Ruta de emprendedores: resumen para el organizador (visitas de cada puesto, cuántos la
+// completaron y cuántos premios se entregaron).
+router.get('/ruta', requiereAdministrador, async (req, res) => {
+  const { data: negocio, error } = await supabase.from('negocios')
+    .select('id, tipo_programa, ruta_paradas, sellos_para_premio').eq('id', req.staff.negocio_id).single();
+  if (error) throw errorDb(error, 'leer negocio para la ruta');
+  if (!ruta.esRuta(negocio)) throw new HttpError(404, 'Este negocio no es una ruta de emprendedores.');
+  const { data: r, error: e2 } = await supabase.rpc('resumen_ruta', { p_negocio_id: negocio.id });
+  if (e2) throw errorDb(e2, 'resumen de la ruta');
+  res.json({
+    inscritos: r.inscritos, completaron: r.completaron, premios_entregados: r.premios_entregados,
+    meta: ruta.meta(negocio), total: ruta.total(negocio),
+    paradas: ruta.paradas(negocio).map((p) => ({
+      id: p.id, nombre: p.nombre, logo_url: p.logo_url || null,
+      visitas: r.visitas?.[p.id] || 0, primeras: r.primeras?.[p.id] || 0,
+    })).sort((a, b) => b.visitas - a.visitas),
+  });
+});
+
 // Análisis del negocio: solo el administrador (el dueño). ?periodo=7d|30d|90d|12m
 router.get('/analisis', requiereAdministrador, async (req, res) => {
   const { data: negocio, error } = await supabase.from('negocios').select('*').eq('id', req.staff.negocio_id).single();
@@ -122,10 +145,25 @@ router.patch('/:id', requiereOperador, async (req, res) => {
     if (String(req.body.password).length < 8) throw new HttpError(400, 'La contraseña debe tener al menos 8 caracteres.');
     cambios.password_hash = await bcrypt.hash(String(req.body.password), 12);
   }
+  // Ruta de emprendedores: cambiar el puesto del usuario (null = sin puesto: organizador).
+  if (req.body.parada_id !== undefined) {
+    if (req.body.parada_id === null || req.body.parada_id === '') {
+      cambios.parada_id = null;
+    } else {
+      const { data: s, error: e } = await supabase.from('staff')
+        .select('negocio:negocios(tipo_programa, ruta_paradas)').eq('id', req.params.id).maybeSingle();
+      if (e) throw errorDb(e, 'leer staff');
+      if (!s) throw new HttpError(404, 'Usuario no encontrado.');
+      if (!ruta.paradas(s.negocio).some((p) => p.id === req.body.parada_id)) {
+        throw new HttpError(400, 'Ese emprendimiento no está en la ruta.');
+      }
+      cambios.parada_id = req.body.parada_id;
+    }
+  }
   if (!Object.keys(cambios).length) throw new HttpError(400, 'No hay cambios para guardar.');
   const { data, error } = await supabase
     .from('staff').update(cambios).eq('id', req.params.id)
-    .select('id, negocio_id, usuario, nombre, activo, rol, creado_en').maybeSingle();
+    .select('id, negocio_id, usuario, nombre, activo, rol, parada_id, creado_en').maybeSingle();
   if (error) throw errorDb(error, 'editar staff');
   if (!data) throw new HttpError(404, 'Usuario no encontrado.');
   log.info('staff editado', {

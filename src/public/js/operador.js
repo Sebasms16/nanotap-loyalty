@@ -109,7 +109,9 @@
       el('td', { class: 'codigo' }, n.slug),
       el('td', {}, String(n.total_clientes)),
       el('td', {}, String(n.total_staff)),
-      el('td', {}, `${n.sellos_para_premio} sellos → ${n.descripcion_premio}`),
+      el('td', {}, n.tipo_programa === 'ruta'
+        ? `Ruta: ${(n.ruta_paradas || []).length} emprendimientos → ${n.descripcion_premio}`
+        : `${n.sellos_para_premio} sellos → ${n.descripcion_premio}`),
       el('td', {}, el('span', { class: `insignia ${n.activo ? 'si' : 'no'}` }, n.activo ? 'Activo' : 'Inactivo'),
         prueba ? el('span', { class: `insignia ${prueba.color}`, style: 'margin-left:0.3rem' }, prueba.corto) : null),
       el('td', {},
@@ -233,7 +235,7 @@
     $('#n-slug').value = n?.slug || '';
     $('#n-slug').disabled = Boolean(n); // el slug no cambia: rompería los enlaces y QR impresos
     // Programa: estampas, puntos o cashback (antes de pintar los niveles, que dependen de él).
-    const tipo = ['puntos', 'cashback'].includes(n?.tipo_programa) ? n.tipo_programa : 'estampas';
+    const tipo = ['puntos', 'cashback', 'ruta'].includes(n?.tipo_programa) ? n.tipo_programa : 'estampas';
     document.querySelector(`input[name="n-tipo"][value="${tipo}"]`).checked = true;
     $('#n-cashback-porcentaje').value = n?.cashback_porcentaje ?? 5;
     $('#n-cashback-minimo').value = n?.cashback_minimo ?? '';
@@ -498,7 +500,7 @@
     $('#n-niveles-ayuda-estampas').hidden = meta !== 'tarjetas';
   }
 
-  const nivelesActivos = () => $('#n-niveles-activos').checked;
+  const nivelesActivos = () => $('#n-niveles-activos').checked && tipoPrograma() !== 'ruta'; // la ruta no usa niveles
   const premioDeNivel = (clave) => document.querySelector(`[data-premio-nivel="${clave}"]`)?.value.trim()
     || $('#n-premio').value.trim() || 'Premio';
 
@@ -603,7 +605,13 @@
     const conCashback = tipo === 'cashback';
     $('#n-config-puntos').hidden = !conPuntos;
     $('#n-config-cashback').hidden = !conCashback;
-    $('#n-config-compras').hidden = tipo === 'estampas'; // factura, tope y espera
+    const conRuta = tipo === 'ruta';
+    $('#n-config-ruta').hidden = !conRuta;
+    $('#n-config-compras').hidden = tipo === 'estampas' || conRuta; // factura, tope y espera
+    // La ruta no usa niveles ni reinicio por inactividad (es un evento); su estampa es el logo de cada puesto.
+    $('#n-campo-niveles').hidden = conRuta;
+    $('#n-campo-inactividad').hidden = conRuta;
+    $('#n-sellos-etiqueta').textContent = conRuta ? 'Puestos que hay que visitar para el premio' : 'Estampas para premio';
     // Puntos y cashback no usan imágenes de estampas. Con cashback la franja es la foto
     // del negocio con el porcentaje escrito, o solo la foto (una portada que diseña el negocio).
     $('#n-bloque-estampas').hidden = tipo !== 'estampas';
@@ -618,7 +626,7 @@
     $('#n-franja-pct').textContent = `${String(porcentajeCashback()).replace('.', ',')} %`;
     $('#n-fondo-sellos-titulo').textContent = conCashback ? 'Fondo de la franja' : 'Fondo de las estampas';
     if (tipo === 'estampas') mostrarModo();
-    $('#n-fila-premio-estampas').hidden = tipo !== 'estampas';
+    $('#n-fila-premio-estampas').hidden = tipo !== 'estampas' && !conRuta;
     $('#n-campo-sorpresas').hidden = tipo !== 'estampas';
     $('#n-regla-cashback').textContent = `Una compra de ₡12 500 suma ₡${numeroCR(Math.floor((12500 * porcentajeCashback()) / 100 + 1e-9))} de saldo.`;
     const colones = Number($('#n-colones-punto').value) || 1000;
@@ -645,6 +653,11 @@
   function ponerSaldoPrevio() {
     const rango = $('#n-prev-llenos');
     const conEstampas = tipoPrograma() === 'estampas';
+    if (tipoPrograma() === 'ruta') { // la ruta: de a un puesto, hasta los que tenga
+      rango.max = puestosRuta();
+      rango.value = Math.min(3, puestosRuta());
+      return;
+    }
     const tope = conEstampas ? 30 : topeVistaPrevia();
     rango.max = tope;
     rango.value = conEstampas ? 3 : Math.round(tope * 0.4);
@@ -657,10 +670,13 @@
     return Math.max(100, ...catalogoActual().map((p) => p.puntos));
   }
 
+  // Ruta: cuántos emprendimientos tiene el negocio guardado (al menos uno, para la vista previa).
+  const puestosRuta = () => Math.max(1, (editando?.ruta_paradas || []).length);
+
   // Lo que se envía al guardar. Con estampas no se mandan: lo de puntos y cashback queda como estaba.
   function datosDePuntos() {
     const tipo = tipoPrograma();
-    if (tipo === 'estampas') return { tipo_programa: 'estampas' };
+    if (tipo === 'estampas' || tipo === 'ruta') return { tipo_programa: tipo };
     const entero = (selector) => (String($(selector).value).trim() === '' ? null : Number($(selector).value));
     return {
       tipo_programa: tipo,
@@ -925,12 +941,14 @@
     const nombre = $('#n-nombre').value.trim() || 'Nombre del negocio';
     const conPuntos = tipoPrograma() === 'puntos';
     const conCashback = tipoPrograma() === 'cashback';
-    // Con puntos o cashback, el control de la vista previa es el saldo.
-    const total = conPuntos || conCashback ? topeVistaPrevia() : Math.min(30, Math.max(1, Number($('#n-sellos').value) || 10));
+    const conRuta = tipoPrograma() === 'ruta';
+    // Con puntos o cashback, el control de la vista previa es el saldo; con ruta, los puestos visitados.
+    const total = conRuta ? puestosRuta()
+      : conPuntos || conCashback ? topeVistaPrevia() : Math.min(30, Math.max(1, Number($('#n-sellos').value) || 10));
     const rango = $('#n-prev-llenos');
     rango.max = total;
     const llenos = Math.min(Number(rango.value), total);
-    $('#n-prev-que').textContent = conCashback ? 'Saldo' : conPuntos ? 'Puntos' : 'Estampas obtenidas';
+    $('#n-prev-que').textContent = conRuta ? 'Puestos visitados' : conCashback ? 'Saldo' : conPuntos ? 'Puntos' : 'Estampas obtenidas';
     $('#n-prev-llenos-valor').textContent = conCashback ? `₡${numeroCR(llenos)}`
       : conPuntos ? `${numeroCR(llenos)} puntos` : `${llenos} de ${total}`;
     const premio = $('#n-premio').value.trim() || 'Premio';
@@ -939,7 +957,7 @@
     const coloresFestivos = fest && $('#n-festivo-colores').checked ? fest.colores : null;
     const fondo = coloresFestivos ? coloresFestivos.tarjeta : $('#n-primario').value;
     const texto = coloresFestivos ? coloresFestivos.texto : $('#n-secundario').value;
-    const faltan = total - llenos;
+    const faltan = conRuta ? Math.max(0, Math.min(Number($('#n-sellos').value) || total, total) - llenos) : total - llenos;
 
     const ios = $('#tarjeta-ios');
     ios.style.background = fondo;
@@ -997,6 +1015,13 @@
       }
       document.querySelector('.vista-tarjeta [data-faltan]').textContent = !premioVista ? '—'
         : siguiente ? numeroCR(siguiente.puntos - llenos) : '¡Listo!';
+    }
+
+    if (conRuta) {
+      document.querySelector('.vista-tarjeta [data-etiqueta-contador]').textContent = 'PUESTOS';
+      document.querySelector('.vista-tarjeta [data-etiqueta-contador-largo]').textContent = 'Puestos';
+      document.querySelector('.vista-tarjeta [data-faltan]').textContent = faltan === 0 ? '¡Completa!' : String(faltan);
+      document.querySelector('.vista-tarjeta [data-etiqueta-faltan]').textContent = faltan === 0 ? 'RUTA' : 'FALTAN';
     }
 
     // Logo: el archivo recién elegido, o el guardado, o el ícono genérico.
@@ -1270,13 +1295,133 @@
   $('#exportar-clientes').addEventListener('click', () => exportar('clientes'));
   $('#exportar-eventos').addEventListener('click', () => exportar('eventos'));
 
+  let staffActual = []; // usuarios del negocio abierto (la ruta muestra los de cada puesto)
   async function cargarStaff() {
+    pintarParadas();
     try {
       const r = await llamar(`/api/negocios/${seleccionado.id}/staff`);
+      staffActual = r.staff;
       $('#tabla-staff').replaceChildren(...(r.staff.length ? r.staff.map(filaStaff)
         : [el('tr', {}, el('td', { colspan: 4, class: 'suave' }, 'Sin usuarios. Cree uno abajo.'))]));
+      pintarParadas();
     } catch (e) { mensaje($('#error-staff'), e.message); }
   }
+
+  // --- Ruta de emprendedores: los puestos del evento ---------------------------
+  const esRutaAbierta = () => seleccionado?.tipo_programa === 'ruta';
+  const paradasAbiertas = () => (Array.isArray(seleccionado?.ruta_paradas) ? seleccionado.ruta_paradas : []);
+  const nombreParada = (id) => paradasAbiertas().find((p) => p.id === id)?.nombre || null;
+
+  // Tras un cambio: el negocio que devolvió el servidor pasa a ser el abierto (y las listas se refrescan).
+  function alCambiarRuta(negocio) {
+    if (negocio) seleccionado = { ...seleccionado, ...negocio };
+    cargarStaff();
+    cargarNegocios();
+  }
+
+  function pintarParadas() {
+    const conRuta = esRutaAbierta();
+    $('#bloque-ruta').hidden = !conRuta;
+    $('#s-campo-parada').hidden = !conRuta;
+    if (!conRuta) return;
+    const paradas = paradasAbiertas();
+    const elegida = $('#s-parada').value;
+    $('#s-parada').replaceChildren(el('option', { value: '' }, 'Ninguno: organizador (entrega el premio)'),
+      ...paradas.map((p) => el('option', { value: p.id, selected: p.id === elegida }, p.nombre)));
+    $('#tabla-paradas').replaceChildren(...(paradas.length ? paradas.map(filaParada)
+      : [el('tr', {}, el('td', { colspan: 4, class: 'suave' }, 'Todavía no hay emprendimientos. Agréguelos abajo.'))]));
+  }
+
+  function filaParada(p) {
+    const usuarios = staffActual.filter((s) => s.parada_id === p.id);
+    const archivo = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml', hidden: true });
+    const logo = el('button', { class: 'boton chico secundario', type: 'button' }, p.logo_url ? 'Cambiar logo' : 'Subir logo');
+    logo.addEventListener('click', () => archivo.click());
+    archivo.addEventListener('change', async () => {
+      if (!archivo.files[0]) return;
+      try {
+        alCambiarRuta(await subirArchivo(`/api/negocios/${seleccionado.id}/paradas/${p.id}/logo`, archivo.files[0]));
+        toast('Logo guardado', 'exito');
+      } catch (e) { toast(e.message, 'error'); }
+    });
+    const renombrar = el('button', { class: 'boton chico secundario', type: 'button' }, 'Cambiar nombre');
+    renombrar.addEventListener('click', () => {
+      const campo = el('input', { type: 'text', value: p.nombre, maxlength: 40 });
+      const guardar = el('button', { class: 'boton chico', type: 'button' }, 'Guardar');
+      guardar.addEventListener('click', async () => {
+        try {
+          const r = await llamar(`/api/negocios/${seleccionado.id}/paradas/${p.id}`, { metodo: 'PATCH', cuerpo: { nombre: campo.value } });
+          alCambiarRuta(r.negocio);
+          toast('Nombre guardado', 'exito');
+        } catch (e) { toast(e.message, 'error'); }
+      });
+      renombrar.replaceWith(campo, guardar);
+      campo.focus();
+    });
+    // Quitar en dos toques. El servidor no deja si alguien ya tiene su estampa.
+    const quitar = el('button', { class: 'boton chico secundario', type: 'button' }, 'Quitar');
+    let armado = false;
+    quitar.addEventListener('click', async () => {
+      if (!armado) {
+        armado = true;
+        quitar.textContent = 'Confirmar';
+        setTimeout(() => { armado = false; quitar.textContent = 'Quitar'; }, 5000);
+        return;
+      }
+      try {
+        const r = await llamar(`/api/negocios/${seleccionado.id}/paradas/${p.id}`, { metodo: 'DELETE' });
+        alCambiarRuta(r.negocio);
+        toast('Emprendimiento quitado (sus usuarios quedaron desactivados)', 'exito');
+      } catch (e) { toast(e.message, 'error'); }
+    });
+    return el('tr', {},
+      el('td', {}, p.logo_url ? el('img', { src: p.logo_url, alt: '', class: 'miniatura' }) : el('span', { class: 'suave' }, 'Sin logo')),
+      el('td', {}, el('strong', {}, p.nombre)),
+      el('td', { class: 'codigo' }, usuarios.length ? usuarios.map((u) => u.usuario).join(', ') : el('span', { class: 'suave' }, 'Sin usuario')),
+      el('td', {}, logo, archivo, renombrar, quitar));
+  }
+
+  // Agregar un emprendimiento: lo crea, sube su logo y, si se escribió, crea su usuario.
+  $('#form-parada').addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    const form = evento.currentTarget;
+    const boton = evento.submitter;
+    mensaje($('#error-ruta'), '');
+    const usuario = $('#p-usuario').value.trim();
+    if (usuario && $('#p-password').value.length < 8) {
+      mensaje($('#error-ruta'), 'La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (boton) boton.disabled = true;
+    try {
+      const r = await llamar(`/api/negocios/${seleccionado.id}/paradas`, { metodo: 'POST', cuerpo: { nombre: $('#p-nombre').value } });
+      let negocio = r.negocio;
+      const problemas = [];
+      let acceso = '';
+      if ($('#p-logo').files[0]) {
+        try {
+          negocio = await subirArchivo(`/api/negocios/${seleccionado.id}/paradas/${r.parada.id}/logo`, $('#p-logo').files[0]);
+        } catch (e) { problemas.push(`El logo no se pudo subir: ${e.message}`); }
+      }
+      if (usuario) {
+        try {
+          const u = await llamar(`/api/negocios/${seleccionado.id}/staff`, {
+            metodo: 'POST', cuerpo: { usuario, password: $('#p-password').value, nombre: r.parada.nombre, parada_id: r.parada.id },
+          });
+          acceso = `Para entrar: ${baseUrl}/${seleccionado.slug}/staff · código del negocio "${seleccionado.slug}", usuario "${u.staff.usuario}".`;
+        } catch (e) { problemas.push(`El usuario no se pudo crear: ${e.message}`); }
+      }
+      form.reset();
+      alCambiarRuta(negocio);
+      toast(`${r.parada.nombre} agregado a la ruta`, 'exito');
+      const texto = [...problemas, acceso].filter(Boolean).join(' ');
+      if (texto) mensaje($('#error-ruta'), texto, problemas.length ? 'aviso' : 'exito');
+    } catch (e) {
+      mensaje($('#error-ruta'), e.message);
+    } finally {
+      if (boton) boton.disabled = false;
+    }
+  });
 
   function filaStaff(s) {
     const reset = el('button', { class: 'boton chico secundario', type: 'button' }, 'Nueva contraseña');
@@ -1311,9 +1456,24 @@
         cargarStaff();
       } catch (e) { toast(e.message, 'error'); }
     });
+    // Ruta: el puesto del usuario (o «Organizador» si no tiene), y se puede cambiar.
+    let puesto = null;
+    if (esRutaAbierta()) {
+      const selector = el('select', { 'aria-label': `Emprendimiento de ${s.usuario}` },
+        el('option', { value: '' }, 'Organizador'),
+        ...paradasAbiertas().map((p) => el('option', { value: p.id, selected: p.id === s.parada_id }, p.nombre)));
+      selector.addEventListener('change', async () => {
+        try {
+          await llamar(`/api/staff/${s.id}`, { metodo: 'PATCH', cuerpo: { parada_id: selector.value || null } });
+          toast(selector.value ? `Ahora pone la estampa de ${nombreParada(selector.value)}` : 'Ahora es del organizador', 'exito');
+        } catch (e) { toast(e.message, 'error'); }
+        cargarStaff();
+      });
+      puesto = el('div', { style: 'margin-top:0.3rem' }, selector);
+    }
     return el('tr', {},
       el('td', { class: 'codigo' }, s.usuario),
-      el('td', {}, s.nombre || '—'),
+      el('td', {}, s.nombre || '—', puesto),
       el('td', {}, esAdmin ? el('span', { class: 'insignia si' }, 'Administrador') : 'Staff'),
       el('td', {}, el('span', { class: `insignia ${s.activo ? 'si' : 'no'}` }, s.activo ? 'Activo' : 'Inactivo')),
       el('td', {}, reset, toggle, rol));
@@ -1328,6 +1488,7 @@
         cuerpo: {
           usuario: $('#s-usuario').value, nombre: $('#s-nombre').value, password: $('#s-password').value,
           rol: $('#s-rol').value,
+          ...(esRutaAbierta() ? { parada_id: $('#s-parada').value || null } : {}),
         },
       });
       toast('Usuario creado', 'exito');

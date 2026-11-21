@@ -1,6 +1,6 @@
 // RF-10: consulta de saldo sin tarjeta.
 (function () {
-  const { $, api, mensaje, aplicarMarca, circulosSellos, slugDeRuta, insigniaNivel } = window.NT;
+  const { $, api, mensaje, aplicarMarca, circulosSellos, listaRuta, slugDeRuta, insigniaNivel } = window.NT;
   const slug = slugDeRuta();
   $('#link-recuperar').href = `/${slug}/inscripcion`;
 
@@ -16,7 +16,17 @@
       $('#resultado').hidden = false;
       $('#saludo').textContent = `Hola, ${r.nombre}`;
       const pequeno = (texto) => Object.assign(document.createElement('small'), { textContent: texto });
-      if (r.cashback) {
+      if (r.ruta) {
+        // Ruta: puestos visitados (en el orden de la visita) y los que faltan.
+        const ru = r.ruta;
+        $('#contador').replaceChildren(String(ru.visitadas.length), ' ', pequeno(`de ${ru.total} puestos`));
+        $('#sellos').replaceChildren(listaRuta(ru));
+        const faltan = Math.max(0, ru.meta - ru.visitadas.length);
+        mensaje($('#estado'), ru.canjeado ? '¡Ya retiró su premio! Gracias por recorrer la ruta.'
+          : ru.premio_disponible ? `¡Completó la ruta! Retire su premio: ${r.descripcion_premio}.`
+          : `Le falta${faltan === 1 ? '' : 'n'} ${faltan} puesto${faltan === 1 ? '' : 's'} para: ${r.descripcion_premio}.`,
+          ru.premio_disponible || ru.canjeado ? 'exito' : 'aviso');
+      } else if (r.cashback) {
         // Cashback: saldo en colones y si ya lo puede usar.
         const c = r.cashback;
         $('#contador').replaceChildren(`₡${c.saldo.toLocaleString('es-CR')}`, ' ', pequeno('de saldo'));

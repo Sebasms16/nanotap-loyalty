@@ -11,6 +11,7 @@ const niveles = require('./niveles.service');
 const inactividad = require('./inactividad.service');
 const puntosSvc = require('./puntos.service');
 const cashback = require('./cashback.service');
+const ruta = require('./ruta.service');
 const festivos = require('./festivos.service');
 const log = require('../utils/logger');
 const { reglasComoTexto } = require('../utils/reglas');
@@ -69,7 +70,8 @@ function construirClase(negocio, { logoAncho = false } = {}) {
   return {
     id: idClase(negocio),
     issuerName: negocio.nombre,
-    programName: cashback.esCashback(negocio) ? 'Tarjeta de cashback' : puntosSvc.esPuntos(negocio) ? 'Tarjeta de puntos' : 'Tarjeta de estampas',
+    programName: ruta.esRuta(negocio) ? 'Ruta' : cashback.esCashback(negocio) ? 'Tarjeta de cashback'
+      : puntosSvc.esPuntos(negocio) ? 'Tarjeta de puntos' : 'Tarjeta de estampas',
     programLogo: { sourceUri: { uri: urlLogo(negocio) }, contentDescription: descripcionLogo },
     ...(logoAncho && negocio.logo_url ? {
       wideProgramLogo: {
@@ -138,8 +140,44 @@ function objetoConCashback(cliente, negocio, estado, base) {
   };
 }
 
+// Ruta de emprendedores: los puestos visitados (en orden) van en la URL de la franja, que dibuja
+// el logo de cada uno en la casilla que le tocó.
+function objetoConRuta(cliente, negocio) {
+  const r = ruta.estado(negocio, cliente);
+  const faltan = Math.max(0, r.meta - r.visitadas.length);
+  const tira = `${env.baseUrl}/img/negocios/${negocio.id}/estampas.png?ruta=${ruta.paraUrl(negocio, cliente)}&v=${marca.versionTira(negocio)}`;
+  return {
+    id: idObjeto(cliente.id),
+    classId: idClase(negocio),
+    state: 'ACTIVE',
+    accountId: cliente.codigo_qr,
+    accountName: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' '),
+    barcode: { type: 'QR_CODE', value: cliente.codigo_qr, alternateText: cliente.codigo_qr },
+    loyaltyPoints: { label: 'Puestos', balance: { string: `${r.visitadas.length} / ${r.total}` } },
+    secondaryLoyaltyPoints: { label: 'Premio', balance: { string: negocio.descripcion_premio } },
+    heroImage: { sourceUri: { uri: tira }, contentDescription: texto(`${r.visitadas.length} de ${r.total} puestos visitados`) },
+    textModulesData: [
+      r.canjeado
+        ? { id: 'premio', header: 'Premio entregado', body: `¡Gracias por recorrer la ruta de ${negocio.nombre}!` }
+        : faltan === 0
+          ? { id: 'premio', header: '¡Ruta completa!', body: `Retire su premio en ${negocio.nombre}: ${negocio.descripcion_premio}.` }
+          : { id: 'premio', header: 'Faltan', body: `${faltan} puesto${faltan === 1 ? '' : 's'} para su premio: ${negocio.descripcion_premio}.` },
+      { id: 'visitados', header: 'Puestos visitados', body: r.visitadas.length ? ruta.listaNumerada(r.visitadas) : 'Todavía ninguno' },
+      { id: 'pendientes', header: 'Le faltan', body: r.faltan.length ? r.faltan.map((p) => p.nombre).join(', ') : '¡Ninguno!' },
+      { id: 'reglas', header: 'Reglas', body: reglasComoTexto(negocio) },
+    ],
+    linksModuleData: {
+      uris: [
+        { id: 'consulta', uri: `${env.baseUrl}/${negocio.slug}/consulta`, description: 'Consultar mi ruta' },
+        { id: 'privacidad', uri: `${env.baseUrl}/${negocio.slug}/privacidad`, description: 'Aviso de privacidad' },
+      ],
+    },
+  };
+}
+
 // estado: nivel del cliente (niveles.estadoDelCliente), null si el negocio no usa niveles.
 function construirObjeto(cliente, negocio, estado = null) {
+  if (ruta.esRuta(negocio)) return objetoConRuta(cliente, negocio);
   if (puntosSvc.esPuntos(negocio) || cashback.esCashback(negocio)) {
     const conCashback = cashback.esCashback(negocio);
     const vigencia = inactividad.aviso(cliente, negocio);

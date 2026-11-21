@@ -14,7 +14,11 @@
     $('#nombre-negocio').textContent = negocio.nombre;
     // Con puntos: la regla de acumulación y el premio más barato del catálogo.
     const premioMasBarato = negocio.puntos?.premios?.[0];
-    $('#regla').textContent = negocio.cashback
+    const r = negocio.ruta;
+    $('#regla').textContent = r
+      ? `${r.meta >= r.total ? `Visite los ${r.total} emprendimientos` : `Visite ${r.meta} de los ${r.total} emprendimientos`}`
+        + `, en el orden que quiera, y reciba: ${negocio.descripcion_premio}`
+      : negocio.cashback
       ? `Reciba el ${negocio.cashback.regla} como saldo, para pagar en sus próximas compras.`
       : negocio.puntos
         ? `Gane ${negocio.puntos.regla} y cámbielos por premios${premioMasBarato ? ` desde ${premioMasBarato.puntos} puntos` : ''}.`
@@ -58,8 +62,10 @@
     const conPuntos = Boolean(r.negocio.puntos);
     $('#subtitulo').textContent = r.existente
       ? (conCashback ? `Ya tenía una tarjeta con nosotros. Tiene ₡${Number(r.cliente.puntos || 0).toLocaleString('es-CR')} de saldo.`
-        : conPuntos ? `Ya tenía una tarjeta con nosotros. Lleva ${r.cliente.puntos} puntos.`
+        : r.negocio.ruta ? `Ya tenía una tarjeta con nosotros. Lleva ${r.cliente.sellos_actuales} de ${r.negocio.ruta.total} puestos.`
+      : conPuntos ? `Ya tenía una tarjeta con nosotros. Lleva ${r.cliente.puntos} puntos.`
           : `Ya tenía una tarjeta con nosotros. Lleva ${r.cliente.sellos_actuales} de ${r.negocio.sellos_para_premio} sellos.`)
+      : r.negocio.ruta ? 'Guarde su tarjeta en el teléfono y muéstrela en cada emprendimiento para recibir su estampa.'
       : `Guarde su tarjeta en el teléfono para empezar a sumar ${conCashback ? 'cashback' : conPuntos ? 'puntos' : 'sellos'}.`;
     $('#sellos').replaceChildren(...(conPuntos || conCashback ? []
       : [circulosSellos(Math.min(r.cliente.sellos_actuales, r.negocio.sellos_para_premio), r.negocio.sellos_para_premio)]));

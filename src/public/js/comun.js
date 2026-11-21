@@ -76,6 +76,17 @@
     return contenedor;
   }
 
+  // Ruta de emprendedores: los puestos visitados (numerados en el orden de la visita) y,
+  // atenuados, los que faltan. ruta = { visitadas: [{nombre, logo_url}], faltan: [...] }.
+  function listaRuta(ruta) {
+    const ficha = (p, numero) => el('span', { class: `parada${numero ? '' : ' falta'}` },
+      numero ? el('b', {}, String(numero)) : null,
+      p.logo_url ? el('img', { src: p.logo_url, alt: '' }) : null,
+      p.nombre);
+    return el('div', { class: 'ruta-lista', 'aria-label': `${ruta.visitadas.length} puestos visitados` },
+      ...ruta.visitadas.map((p, i) => ficha(p, i + 1)), ...ruta.faltan.map((p) => ficha(p, 0)));
+  }
+
   // Slug del negocio desde la URL: /{slug}/inscripcion
   const slugDeRuta = () => decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
 
@@ -106,5 +117,5 @@
     class: 'insignia-nivel', src: `/img/insignias/${clave}.svg`, alt: '', width: tam, height: tam,
   });
 
-  window.NT = { $, api, el, toast, mensaje, aplicarMarca, circulosSellos, slugDeRuta, almacen, descargar, insigniaNivel };
+  window.NT = { $, api, el, toast, mensaje, aplicarMarca, circulosSellos, listaRuta, slugDeRuta, almacen, descargar, insigniaNivel };
 })();

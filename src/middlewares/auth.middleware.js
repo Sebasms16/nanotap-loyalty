@@ -42,7 +42,7 @@ function leerToken(req) {
 async function cargarStaff(payload) {
   const { data, error } = await supabase
     .from('staff')
-    .select('id, negocio_id, usuario, nombre, activo, rol, negocio:negocios(id, slug, nombre, activo)')
+    .select('id, negocio_id, usuario, nombre, activo, rol, parada_id, negocio:negocios(id, slug, nombre, activo)')
     .eq('id', payload.sub)
     .maybeSingle();
   if (error) throw errorDb(error, 'verificar sesión de staff');

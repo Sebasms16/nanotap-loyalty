@@ -437,3 +437,28 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .fila-mensaje:first-child { border-top: 0; }
 .fila-mensaje p { margin: 0.3rem 0; overflow-wrap: anywhere; }
 #hora { font: inherit; width: 100%; padding: 0.7rem 0.8rem; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
+
+/* Ruta de emprendedores: puestos visitados (numerados en orden) y los que faltan */
+.ruta-lista { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; margin: 1rem auto; max-width: 28rem; }
+.ruta-lista .parada {
+  display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.7rem 0.25rem 0.3rem;
+  border-radius: 999px; background: color-mix(in srgb, var(--marca) 12%, white); font-size: 0.9rem; font-weight: 600;
+}
+.ruta-lista .parada b {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: 50%;
+  background: var(--marca); color: var(--marca-texto); font-size: 0.75rem;
+}
+.ruta-lista .parada img { width: 1.5rem; height: 1.5rem; object-fit: contain; }
+.ruta-lista .parada.falta { background: transparent; border: 1.5px dashed color-mix(in srgb, var(--marca) 40%, transparent); color: var(--texto-suave); font-weight: 500; padding-left: 0.7rem; }
+.ruta-lista .parada.falta img { filter: grayscale(1); opacity: 0.45; }
+/* Resumen de la ruta (organizador) */
+.datos-ruta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.75rem; }
+.dato-ruta { background: color-mix(in srgb, var(--marca) 8%, white); border-radius: 0.6rem; padding: 0.6rem; text-align: center; }
+.dato-ruta strong { display: block; font-size: 1.5rem; }
+.dato-ruta span { font-size: 0.8rem; color: var(--texto-suave); }
+.barra-ruta { display: grid; grid-template-columns: minmax(7rem, 1.2fr) 2fr auto; gap: 0.5rem; align-items: center; margin: 0.35rem 0; font-size: 0.9rem; }
+.barra-ruta .nombre { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
+.barra-ruta .nombre img { width: 1.4rem; height: 1.4rem; object-fit: contain; }
+.barra-ruta .pista { height: 0.6rem; border-radius: 999px; background: color-mix(in srgb, var(--marca) 12%, white); overflow: hidden; }
+.barra-ruta .pista i { display: block; height: 100%; background: var(--marca); border-radius: 999px; }
+.barra-ruta .cuanto small { color: var(--texto-suave); }

@@ -53,7 +53,7 @@ create table if not exists negocios (
   -- Programa de puntos o de cashback (en vez de estampas). Ver services/puntos.service.js
   -- y services/cashback.service.js. Los dos guardan el saldo en clientes.puntos y usan
   -- las mismas reglas de compra (factura, tope y espera).
-  tipo_programa text not null default 'estampas' check (tipo_programa in ('estampas', 'puntos', 'cashback')),
+  tipo_programa text not null default 'estampas' check (tipo_programa in ('estampas', 'puntos', 'cashback', 'ruta')),
   colones_por_punto integer not null default 1000 check (colones_por_punto between 1 and 1000000),
   premios_puntos jsonb not null default '[]',     -- catálogo: [{id, nombre, puntos}]
   puntos_factura_obligatoria boolean not null default false,
@@ -115,7 +115,7 @@ alter table negocios add column if not exists puntos_factura_obligatoria boolean
 alter table negocios add column if not exists puntos_tope_compra integer check (puntos_tope_compra > 0);
 alter table negocios add column if not exists puntos_espera_minutos integer check (puntos_espera_minutos between 1 and 1440);
 alter table negocios drop constraint if exists negocios_tipo_programa_check;
-alter table negocios add constraint negocios_tipo_programa_check check (tipo_programa in ('estampas', 'puntos', 'cashback'));
+alter table negocios add constraint negocios_tipo_programa_check check (tipo_programa in ('estampas', 'puntos', 'cashback', 'ruta'));
 alter table negocios add column if not exists cashback_porcentaje numeric(4, 1) not null default 5
   check (cashback_porcentaje between 0.5 and 50);
 alter table negocios add column if not exists cashback_minimo integer check (cashback_minimo > 0);
@@ -147,6 +147,11 @@ alter table negocios add column if not exists festivo_sincronizado text;
 alter table negocios add column if not exists notificaciones_activas boolean not null default false;
 alter table negocios add column if not exists mensaje_actual text;
 alter table negocios add column if not exists mensaje_actual_en timestamptz;
+-- Ruta de emprendedores (tipo_programa 'ruta', para eventos): una sola tarjeta con una estampa por
+-- emprendimiento (parada). ruta_paradas: [{id, nombre, logo_url}], hasta 12. Cada parada tiene su
+-- usuario de staff (staff.parada_id), que solo puede poner su estampa. Las estampas se acomodan en el
+-- orden en que el cliente visita los puestos (clientes.ruta_visitas). Ver services/ruta.service.js.
+alter table negocios add column if not exists ruta_paradas jsonb not null default '[]';
 
 -- =========================================================
 -- STAFF (usuarios del negocio que suman sellos)
@@ -164,6 +169,8 @@ create table if not exists staff (
 );
 alter table staff add column if not exists rol text not null default 'staff'
   check (rol in ('staff', 'administrador'));
+-- Ruta de emprendedores: el puesto (id de negocios.ruta_paradas) cuya estampa pone este usuario.
+alter table staff add column if not exists parada_id text;
 
 -- =========================================================
 -- CLIENTES FINALES
@@ -193,6 +200,8 @@ create table if not exists clientes (
 alter table clientes add column if not exists puntos integer not null default 0 check (puntos >= 0);
 alter table clientes add column if not exists sorpresa_pendiente text;
 alter table clientes add column if not exists sorpresa_estampa integer;
+-- Ruta de emprendedores: ids de las paradas visitadas, en el orden en que las visitó.
+alter table clientes add column if not exists ruta_visitas jsonb not null default '[]';
 
 -- =========================================================
 -- EVENTOS DE SELLOS Y CANJES (auditoría completa)
@@ -216,6 +225,7 @@ alter table sellos_eventos add column if not exists cantidad integer;
 alter table sellos_eventos add column if not exists monto integer;
 alter table sellos_eventos add column if not exists factura text;
 alter table sellos_eventos add column if not exists premio text;
+alter table sellos_eventos add column if not exists parada text; -- ruta: el puesto que puso la estampa
 
 -- clientes.ultima_actividad en bases creadas antes: se toma del historial, o de
 -- la inscripción si nunca volvió.
@@ -330,7 +340,7 @@ select n.id, n.nombre, n.slug, n.logo_url, n.color_primario, n.color_secundario,
        n.puntos_tope_compra, n.puntos_espera_minutos, n.cashback_porcentaje, n.cashback_minimo, n.cashback_texto_franja,
        n.sorpresas_activas, n.sorpresas_probabilidad, n.sorpresas_premios, n.sorpresas_tope_mes,
        n.sorpresa_estampa_url, n.prueba_hasta, n.festivo, n.festivo_inicio, n.festivo_fin, n.festivo_colores,
-       n.festivos_marca, n.notificaciones_activas
+       n.festivos_marca, n.notificaciones_activas, n.ruta_paradas
 from negocios n;
 
 -- =========================================================
@@ -359,6 +369,7 @@ begin
   if v_negocio_id <> p_negocio_id then raise exception 'cliente_de_otro_negocio'; end if;
   select * into v_n from negocios where id = p_negocio_id;
   if not v_n.activo then raise exception 'negocio_inactivo'; end if;
+  if v_n.tipo_programa = 'ruta' then raise exception 'programa_de_ruta'; end if; -- cada puesto pone la suya (sumar_parada)
   if v_n.tipo_programa <> 'estampas' then raise exception 'programa_de_puntos'; end if; -- puntos o cashback
   v_meta := v_n.sellos_para_premio;
 
@@ -464,6 +475,20 @@ begin
   if not found then raise exception 'cliente_no_encontrado'; end if;
   if v_negocio_id <> p_negocio_id then raise exception 'cliente_de_otro_negocio'; end if;
   if not v_activo then raise exception 'negocio_inactivo'; end if;
+  if v_tipo = 'ruta' then
+    -- Ruta de emprendedores: un solo premio por persona y la tarjeta queda como está (completa).
+    -- La meta nunca pasa de la cantidad de puestos.
+    select least(v_meta, greatest(1, jsonb_array_length(ruta_paradas))) into v_meta from negocios where id = p_negocio_id;
+    if v_sellos < v_meta then raise exception 'sellos_insuficientes'; end if;
+    if (select premios_canjeados from clientes where id = p_cliente_id) > 0 then raise exception 'ruta_ya_canjeada'; end if;
+    update clientes set premios_canjeados = premios_canjeados + 1, ultima_actividad = now()
+     where id = p_cliente_id
+     returning sellos_actuales, premios_canjeados into v_sellos, v_premios;
+    insert into sellos_eventos (cliente_id, staff_id, tipo) values (p_cliente_id, p_staff_id, 'canje');
+    update wallet_passes set ultima_actualizacion = now() where cliente_id = p_cliente_id;
+    return json_build_object('sellos_actuales', v_sellos, 'premios_canjeados', v_premios,
+                             'sellos_para_premio', v_meta, 'premio_disponible', false);
+  end if;
   if v_tipo <> 'estampas' then raise exception 'programa_de_puntos'; end if; -- puntos o cashback
   if v_sellos < v_meta then raise exception 'sellos_insuficientes'; end if;
 
@@ -485,6 +510,91 @@ begin
     'premio_disponible', v_sellos >= v_meta
   );
 end;
+$$;
+
+-- =========================================================
+-- RUTA DE EMPRENDEDORES: el puesto pone SU estampa
+-- El puesto sale del usuario de staff (staff.parada_id), nunca del navegador. Cada
+-- puesto una sola vez por cliente; la estampa va al final de clientes.ruta_visitas,
+-- así la tarjeta muestra los puestos en el orden en que los visitó.
+-- =========================================================
+create or replace function sumar_parada(p_cliente_id uuid, p_negocio_id uuid, p_staff_id uuid)
+returns json
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_negocio_id uuid;
+  v_visitas jsonb;
+  v_n negocios%rowtype;
+  v_parada text;
+  v_nombre text;
+  v_total integer;
+  v_meta integer;
+  v_sellos integer;
+  v_premios integer;
+begin
+  select c.negocio_id, c.ruta_visitas into v_negocio_id, v_visitas from clientes c where c.id = p_cliente_id for update;
+  if not found then raise exception 'cliente_no_encontrado'; end if;
+  if v_negocio_id <> p_negocio_id then raise exception 'cliente_de_otro_negocio'; end if;
+  select * into v_n from negocios where id = p_negocio_id;
+  if not v_n.activo then raise exception 'negocio_inactivo'; end if;
+  if v_n.tipo_programa <> 'ruta' then raise exception 'programa_sin_ruta'; end if;
+
+  select s.parada_id into v_parada from staff s where s.id = p_staff_id and s.negocio_id = p_negocio_id and s.activo;
+  if v_parada is null then raise exception 'staff_sin_parada'; end if;
+  select e ->> 'nombre' into v_nombre from jsonb_array_elements(v_n.ruta_paradas) e where e ->> 'id' = v_parada;
+  if v_nombre is null then raise exception 'parada_no_encontrada'; end if;
+  if v_visitas ? v_parada then raise exception 'parada_ya_visitada'; end if;
+
+  v_total := greatest(1, jsonb_array_length(v_n.ruta_paradas));
+  v_meta := least(v_n.sellos_para_premio, v_total);
+  update clientes
+     set ruta_visitas = ruta_visitas || jsonb_build_array(v_parada),
+         sellos_actuales = sellos_actuales + 1,
+         ultima_actividad = now()
+   where id = p_cliente_id
+   returning sellos_actuales, premios_canjeados into v_sellos, v_premios;
+
+  insert into sellos_eventos (cliente_id, staff_id, tipo, parada) values (p_cliente_id, p_staff_id, 'sello', v_parada);
+  update wallet_passes set ultima_actualizacion = now() where cliente_id = p_cliente_id;
+
+  return json_build_object(
+    'sellos_actuales', v_sellos,
+    'premios_canjeados', v_premios,
+    'sellos_para_premio', v_meta,
+    'total_paradas', v_total,
+    'premio_disponible', v_sellos >= v_meta and v_premios = 0,
+    'parada', json_build_object('id', v_parada, 'nombre', v_nombre)
+  );
+end;
+$$;
+
+-- Resumen de la ruta para el organizador: visitas de cada puesto, personas inscritas,
+-- cuántas completaron la meta y cuántas ya retiraron el premio.
+create or replace function resumen_ruta(p_negocio_id uuid)
+returns json
+language sql
+stable
+set search_path = public
+as $$
+  select json_build_object(
+    'inscritos', (select count(*) from clientes where negocio_id = p_negocio_id),
+    'completaron', (select count(*) from clientes c, negocios n
+                     where n.id = p_negocio_id and c.negocio_id = n.id
+                       and c.sellos_actuales >= least(n.sellos_para_premio, greatest(1, jsonb_array_length(n.ruta_paradas)))),
+    'premios_entregados', (select count(*) from clientes where negocio_id = p_negocio_id and premios_canjeados > 0),
+    'visitas', coalesce((select json_object_agg(parada, total) from (
+                 select v.parada, count(*) as total
+                   from clientes c, jsonb_array_elements_text(c.ruta_visitas) as v(parada)
+                  where c.negocio_id = p_negocio_id
+                  group by v.parada) t), '{}'::json),
+    'primeras', coalesce((select json_object_agg(parada, total) from (
+                 select c.ruta_visitas ->> 0 as parada, count(*) as total
+                   from clientes c
+                  where c.negocio_id = p_negocio_id and jsonb_array_length(c.ruta_visitas) > 0
+                  group by 1) t), '{}'::json)
+  );
 $$;
 
 -- =========================================================
@@ -716,6 +826,7 @@ begin
      where n.id = c.negocio_id
        and n.activo
        and n.inactividad_meses is not null
+       and n.tipo_programa <> 'ruta' -- la ruta es de un evento: no se reinicia
        and (c.sellos_actuales > 0 or c.puntos > 0)
        and c.ultima_actividad < now() - make_interval(months => n.inactividad_meses)
     returning c.id
@@ -1038,6 +1149,8 @@ alter table notificaciones enable row level security;
 revoke execute on function crear_notificacion(uuid, uuid, text, text, timestamptz, integer) from public;
 revoke execute on function tomar_notificaciones_pendientes(integer) from public;
 revoke execute on function sumar_sello(uuid, uuid, uuid) from public;
+revoke execute on function sumar_parada(uuid, uuid, uuid) from public;
+revoke execute on function resumen_ruta(uuid) from public;
 revoke execute on function canjear_premio(uuid, uuid, uuid) from public;
 revoke execute on function encolar_sync_negocio(uuid) from public;
 revoke execute on function reiniciar_inactivos() from public;
@@ -1054,6 +1167,8 @@ do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
     revoke execute on function sumar_sello(uuid, uuid, uuid) from anon, authenticated;
+    revoke execute on function sumar_parada(uuid, uuid, uuid) from anon, authenticated;
+    revoke execute on function resumen_ruta(uuid) from anon, authenticated;
     revoke execute on function canjear_premio(uuid, uuid, uuid) from anon, authenticated;
     revoke execute on function encolar_sync_negocio(uuid) from anon, authenticated;
     revoke execute on function reiniciar_inactivos() from anon, authenticated;
@@ -1070,6 +1185,8 @@ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function sumar_sello(uuid, uuid, uuid) to service_role;
+    grant execute on function sumar_parada(uuid, uuid, uuid) to service_role;
+    grant execute on function resumen_ruta(uuid) to service_role;
     grant execute on function canjear_premio(uuid, uuid, uuid) to service_role;
     grant execute on function encolar_sync_negocio(uuid) to service_role;
     grant execute on function reiniciar_inactivos() to service_role;

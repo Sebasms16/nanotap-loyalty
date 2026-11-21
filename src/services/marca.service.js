@@ -11,6 +11,7 @@ const puntos = require('./puntos.service');
 const cashback = require('./cashback.service');
 const insignias = require('./insignias.service');
 const festivos = require('./festivos.service');
+const ruta = require('./ruta.service');
 const log = require('../utils/logger');
 const { errorDb } = require('../utils/errores');
 
@@ -163,7 +164,9 @@ function versionTira(negocioDado) {
       ...(puntos.esPuntos(negocio) ? [`puntos:${puntos.catalogo(negocio).map((p) => p.puntos).join(',')}`] : []),
       // Con cashback, la franja lleva el porcentaje escrito.
       ...(cashback.esCashback(negocio)
-        ? [`cashback-foto:${cashback.textoEnFranja(negocio) ? cashback.porcentaje(negocio) : 'sin-texto'}`] : [])].join('|'))
+        ? [`cashback-foto:${cashback.textoEnFranja(negocio) ? cashback.porcentaje(negocio) : 'sin-texto'}`] : []),
+      // Con ruta, las casillas son los puestos y sus logos.
+      ...(ruta.esRuta(negocio) ? [`ruta:${ruta.paradas(negocio).map((p) => `${p.id}=${p.logo_url || ''}`).join(',')}`] : [])].join('|'))
     .digest('hex').slice(0, 10);
 }
 
@@ -223,7 +226,9 @@ async function tiraDelNegocio(negocio, llenos, { nivel = null, ...opciones } = {
   return nivel ? insignias.enFranja(tira, nivel) : tira;
 }
 
-async function dibujarTira(negocio, llenos, { ancho = 750, alto = 246, sorpresa = null } = {}) {
+// visitas (solo ruta): ids de los puestos visitados, en orden; cada casilla lleva el logo del puesto.
+async function dibujarTira(negocio, llenos, { ancho = 750, alto = 246, sorpresa = null, visitas = [] } = {}) {
+  if (ruta.esRuta(negocio)) return tiraDeRuta(negocio, visitas, { ancho, alto });
   // Programa de puntos: `llenos` es el saldo y la franja es una barra de avance.
   if (puntos.esPuntos(negocio)) {
     const base = await fondoDelNegocio(negocio, { ancho, alto });
@@ -265,6 +270,46 @@ async function dibujarTira(negocio, llenos, { ancho = 750, alto = 246, sorpresa 
   return imagen.tiraSellos({ total, llenos: obtenidas, fondo, sello, ancho, alto });
 }
 
+// Ruta de emprendedores: una casilla por puesto. Las visitadas, en el orden de la visita y con el
+// logo de cada puesto (o un círculo lleno si no tiene); las que faltan, aros punteados (no se sabe
+// cuál irá en cada una: depende del orden en que la persona recorra la ruta).
+async function tiraDeRuta(negocio, visitas, { ancho, alto }) {
+  const total = ruta.total(negocio);
+  const hechas = ruta.visitas(negocio, { ruta_visitas: visitas }).slice(0, total);
+  const contexto = { negocio_id: negocio.id };
+  const imagenes = await Promise.all(Array.from({ length: total }, (_, i) =>
+    (hechas[i] ? cargarImagen(ruta.porId(negocio, hechas[i]).logo_url, contexto) : null)));
+  const fondo = fondoSellos(negocio);
+  const sello = negocio.color_secundario || '#ffffff';
+  const base = await fondoDelNegocio(negocio, { ancho, alto });
+  try {
+    return await estampas.tiraConImagenes({
+      imagenes, total, llenos: hechas.length, fondo, sello, ocultas: true, ancho, alto, base, tarjeta: negocio.color_primario,
+    });
+  } catch (error) {
+    log.warn('no se pudieron usar los logos de la ruta', { negocio_id: negocio.id, error });
+    return imagen.tiraSellos({ total, llenos: hechas.length, fondo, sello, ancho, alto });
+  }
+}
+
+// Logo de un puesto de la ruta: se guarda en Storage y se anota en negocios.ruta_paradas.
+async function subirLogoParada(negocioId, paradaId, buffer) {
+  const { data: actual, error } = await supabase.from('negocios').select('ruta_paradas').eq('id', negocioId).maybeSingle();
+  if (error) throw errorDb(error, 'leer puestos de la ruta');
+  if (!actual) return null;
+  const lista = ruta.paradas(actual);
+  if (!lista.some((p) => p.id === paradaId)) return { sinParada: true };
+  const { url, bytes } = await guardarPng(negocioId, `parada-${paradaId}`, buffer);
+  // Se relee justo antes de guardar, por si otra subida cambió la lista mientras tanto.
+  const { data: ahora, error: e2 } = await supabase.from('negocios').select('ruta_paradas').eq('id', negocioId).maybeSingle();
+  if (e2) throw errorDb(e2, 'leer puestos de la ruta');
+  const nueva = ruta.paradas(ahora).map((p) => (p.id === paradaId ? { ...p, logo_url: url } : p));
+  const data = await actualizarNegocio(negocioId, { ruta_paradas: nueva });
+  log.info('logo de puesto subido', { negocio_id: negocioId, operacion: 'subir_imagen', tipo: 'parada', parada_id: paradaId, bytes });
+  return data;
+}
+
 module.exports = {
+  subirLogoParada,
   subirImagen, subirEstampa, quitarEstampa, subirImagenFestiva, quitarImagenFestiva, cargarImagen, logoEsAncho, tiraDelNegocio, versionTira, versionLogo, TIPOS,
 };

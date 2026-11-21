@@ -119,7 +119,9 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
     fondo_estampas_efecto: estampas.EFECTOS_FONDO.includes(req.query.efecto) ? req.query.efecto : 'nitida',
     // Programa de puntos: ?tipo=puntos, ?metas=50,120,300 (costo de cada premio) y ?llenos= es el saldo.
     // Cashback: ?tipo=cashback, ?porcentaje= (el que va escrito en la franja) y ?texto=0 (solo la foto).
-    tipo_programa: ['puntos', 'cashback'].includes(req.query.tipo) ? req.query.tipo : 'estampas',
+    // Ruta: ?tipo=ruta; los puestos salen del negocio guardado y ?llenos= es cuántos visitó (los primeros).
+    tipo_programa: ['puntos', 'cashback', 'ruta'].includes(req.query.tipo) ? req.query.tipo : 'estampas',
+    ruta_paradas: [],
     cashback_porcentaje: Math.min(50, Math.max(0.5, Math.round((Number(req.query.porcentaje) || 5) * 10) / 10)),
     cashback_texto_franja: req.query.texto !== '0',
     premios_puntos: String(req.query.metas || '').split(',').map(Number)
@@ -131,7 +133,7 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
   let propiasFestivo = {};
   if (v.esUuid(req.query.negocio_id)) {
     const { data, error } = await supabase
-      .from('negocios').select('logo_url, sello_url, estampas_urls, estampa_final_url, fondo_estampas_url, sorpresa_estampa_url, festivos_marca')
+      .from('negocios').select('logo_url, sello_url, estampas_urls, estampa_final_url, fondo_estampas_url, sorpresa_estampa_url, festivos_marca, ruta_paradas')
       .eq('id', req.query.negocio_id).maybeSingle();
     if (error) throw errorDb(error, 'leer imágenes para vista previa');
     if (data) {
@@ -165,6 +167,7 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
 
   const pedido = Math.max(0, Number.parseInt(req.query.llenos, 10) || 0);
   const llenos = negocio.tipo_programa !== 'estampas' ? Math.min(pedido, 100000000) : Math.min(total, pedido);
+  const visitas = (Array.isArray(negocio.ruta_paradas) ? negocio.ruta_paradas : []).slice(0, pedido).map((p) => p.id);
   // ?sorpresa=N: muestra la estampa N con la imagen de la estampa sorpresa.
   const sorpresa = Number.parseInt(req.query.sorpresa, 10) || null;
   // ?nivel=bronce: con niveles activos, la insignia en la esquina.
@@ -174,7 +177,7 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
       new Date(), { forzar: festivo })
     : negocio;
   // En la proporción del iPhone (375 × 144), que es la tarjeta que se ve primero en el panel.
-  const png = await marca.tiraDelNegocio(conFestivo, llenos, { sorpresa, nivel, ancho: 750, alto: 288 });
+  const png = await marca.tiraDelNegocio(conFestivo, llenos, { sorpresa, nivel, visitas, ancho: 750, alto: 288 });
   res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }).send(png);
 });
 

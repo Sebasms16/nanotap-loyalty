@@ -325,3 +325,20 @@ test('operador: temporada festiva y prueba gratuita (validaciones e imágenes)',
   const [normal, navidad] = await Promise.all([previa(''), previa('&festivo=navidad&festivo_colores=1')]);
   assert.ok(!normal.equals(navidad));
 });
+
+test('ruta de emprendedores: exige sesión y valida antes de tocar la base de datos', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  // Poner la estampa del puesto y el resumen del organizador exigen sesión de staff.
+  assert.equal((await pedir('/api/clientes/22222222-2222-4222-8222-222222222222/parada', { method: 'POST' })).status, 401);
+  assert.equal((await pedir('/api/staff/ruta')).status, 401);
+  // Los puestos solo los maneja el operador.
+  assert.equal((await pedir(`/api/negocios/${id}/paradas`, json({ nombre: 'Pulseras X' }))).status, 401);
+  const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
+  const auth = { Authorization: `Bearer ${token}` };
+  assert.equal((await pedir(`/api/negocios/${id}/paradas/no-es-id`, { method: 'DELETE', headers: auth })).status, 404);
+  assert.equal((await pedir(`/api/negocios/${id}/paradas/aaaa0001/logo`, { method: 'POST', headers: { ...auth, 'Content-Type': 'image/png' } })).status, 415);
+  assert.equal((await pedir('/api/negocios/no-uuid/paradas', json({ nombre: 'X' }, token))).status, 404);
+  // El tipo de programa acepta la ruta (y sigue rechazando lo desconocido).
+  assert.match((await (await pedir('/api/negocios', json({ nombre: 'Café', slug: 'cafe', tipo_programa: 'rifa' }, token))).json()).error,
+    /estampas, puntos, cashback o ruta/);
+});

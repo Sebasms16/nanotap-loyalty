@@ -15,6 +15,7 @@ const reglas = require('../utils/reglas');
 const niveles = require('../services/niveles.service');
 const sorpresas = require('../services/sorpresas.service');
 const festivos = require('../services/festivos.service');
+const ruta = require('../services/ruta.service');
 const { HttpError, errorDb } = require('../utils/errores');
 const { requiereOperador, requiereStaffUOperador } = require('../middlewares/auth.middleware');
 const { limiteInscripcion, limiteConsulta } = require('../middlewares/limites.middleware');
@@ -134,7 +135,8 @@ function datosNegocio(cuerpo, { parcial }) {
   }
   // Programa de puntos o de cashback (en vez de estampas) y sus reglas.
   if (cuerpo.tipo_programa !== undefined) {
-    d.tipo_programa = unaDe(cuerpo.tipo_programa, ['estampas', 'puntos', 'cashback'], 'El programa debe ser de estampas, puntos o cashback.');
+    d.tipo_programa = unaDe(cuerpo.tipo_programa, ['estampas', 'puntos', 'cashback', 'ruta'],
+      'El programa debe ser de estampas, puntos, cashback o ruta.');
   }
   if (cuerpo.cashback_porcentaje !== undefined) {
     const pct = Number(cuerpo.cashback_porcentaje);
@@ -291,7 +293,8 @@ router.patch('/:id', requiereOperador, async (req, res) => {
     'niveles_activos', 'niveles', 'temporada_meses', 'temporada_inicio', 'inactividad_meses',
     'fondo_estampas_url', 'fondo_estampas_efecto', 'tipo_programa', 'colones_por_punto', 'premios_puntos',
     'puntos_factura_obligatoria', 'cashback_porcentaje', 'cashback_minimo', 'cashback_texto_franja',
-    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', 'notificaciones_activas', ...CAMPOS_FESTIVO].some((k) => k in datos);
+    'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', 'notificaciones_activas', 'ruta_paradas', ...CAMPOS_FESTIVO]
+    .some((k) => k in datos);
   const tarjetasEnCola = afectaTarjeta ? await refrescarTarjetas(data.id) : 0;
   log.info('negocio editado', { negocio_id: data.id, operacion: 'editar_negocio', campos: Object.keys(datos), tarjetasEnCola });
   res.json({ negocio: data, tarjetas_en_cola: tarjetasEnCola });
@@ -358,6 +361,81 @@ router.post('/:id/festivos/:clave/:tipo', requiereOperador, crudo, async (req, r
 router.delete('/:id/festivos/:clave/:tipo', requiereOperador, async (req, res) => {
   const { clave, tipo } = imagenFestiva(req);
   await responderFestiva(res, await marca.quitarImagenFestiva(req.params.id, clave, tipo), clave);
+});
+
+// ---------------------------------------------------------------------------
+// Ruta de emprendedores: los puestos (paradas) del evento. Cada uno con su nombre, su logo
+// (que es su estampa) y uno o más usuarios de staff que solo ponen esa estampa.
+// ---------------------------------------------------------------------------
+async function leerParadas(negocioId) {
+  const { data, error } = await supabase.from('negocios').select('id, tipo_programa, ruta_paradas').eq('id', negocioId).maybeSingle();
+  if (error) throw errorDb(error, 'leer puestos de la ruta');
+  if (!data) throw new HttpError(404, 'Negocio no encontrado.');
+  return data;
+}
+
+async function guardarParadas(negocioId, lista) {
+  let paradas;
+  try {
+    paradas = ruta.paraGuardar(lista);
+  } catch (error) {
+    throw new HttpError(400, error.message);
+  }
+  const { data, error } = await supabase.from('negocios').update({ ruta_paradas: paradas }).eq('id', negocioId).select().maybeSingle();
+  if (error) throw errorDb(error, 'guardar puestos de la ruta');
+  return data;
+}
+
+function idParada(req) {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Negocio no encontrado.');
+  if (!ruta.ID_VALIDO.test(req.params.parada || '')) throw new HttpError(404, 'Emprendimiento no encontrado.');
+  return req.params.parada;
+}
+
+router.post('/:id/paradas', requiereOperador, async (req, res) => {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Negocio no encontrado.');
+  const actual = await leerParadas(req.params.id);
+  const lista = ruta.paradas(actual);
+  const nueva = { id: ruta.nuevoId(), nombre: req.body?.nombre, logo_url: null };
+  const negocio = await guardarParadas(req.params.id, [...lista, nueva]);
+  const parada = ruta.paradas(negocio).find((p) => p.id === nueva.id) || ruta.paradas(negocio).at(-1);
+  log.info('puesto de ruta creado', { negocio_id: req.params.id, operacion: 'crear_parada', parada_id: parada.id });
+  res.status(201).json({ negocio, parada, tarjetas_en_cola: await refrescarTarjetas(req.params.id) });
+});
+
+router.patch('/:id/paradas/:parada', requiereOperador, async (req, res) => {
+  const id = idParada(req);
+  const lista = ruta.paradas(await leerParadas(req.params.id));
+  if (!lista.some((p) => p.id === id)) throw new HttpError(404, 'Emprendimiento no encontrado.');
+  const negocio = await guardarParadas(req.params.id, lista.map((p) => (p.id === id ? { ...p, nombre: req.body?.nombre } : p)));
+  res.json({ negocio, tarjetas_en_cola: await refrescarTarjetas(req.params.id) });
+});
+
+// Quitar un puesto: solo si nadie lo ha visitado (si no, las tarjetas perderían estampas).
+// Sus usuarios quedan desactivados y sin puesto.
+router.delete('/:id/paradas/:parada', requiereOperador, async (req, res) => {
+  const id = idParada(req);
+  const lista = ruta.paradas(await leerParadas(req.params.id));
+  if (!lista.some((p) => p.id === id)) throw new HttpError(404, 'Emprendimiento no encontrado.');
+  const { count, error } = await supabase.from('clientes').select('id', { count: 'exact', head: true })
+    .eq('negocio_id', req.params.id).contains('ruta_visitas', [id]);
+  if (error) throw errorDb(error, 'contar visitas del puesto');
+  if (count > 0) throw new HttpError(409, `No se puede quitar: ${count} persona${count === 1 ? ' ya tiene' : 's ya tienen'} su estampa.`);
+  const negocio = await guardarParadas(req.params.id, lista.filter((p) => p.id !== id));
+  const { error: e2 } = await supabase.from('staff').update({ parada_id: null, activo: false })
+    .eq('negocio_id', req.params.id).eq('parada_id', id);
+  if (e2) throw errorDb(e2, 'desactivar usuarios del puesto');
+  log.info('puesto de ruta quitado', { negocio_id: req.params.id, operacion: 'quitar_parada', parada_id: id });
+  res.json({ negocio, tarjetas_en_cola: await refrescarTarjetas(req.params.id) });
+});
+
+router.post('/:id/paradas/:parada/logo', requiereOperador, crudo, async (req, res) => {
+  const id = idParada(req);
+  await recibirImagen(req, res, async (buffer) => {
+    const negocio = await marca.subirLogoParada(req.params.id, id, buffer);
+    if (negocio?.sinParada) throw new HttpError(404, 'Emprendimiento no encontrado.');
+    return negocio;
+  });
 });
 
 // Imagen propia de una estampa (posición 1 a 30). DELETE la quita y esa
@@ -472,10 +550,18 @@ router.get('/:slug/clientes/export', requiereStaffUOperador, async (req, res) =>
 // ---------------------------------------------------------------------------
 // Staff de un negocio (operador)
 // ---------------------------------------------------------------------------
+// Valida el puesto de un usuario de staff: null/'' = sin puesto; si no, debe ser de la ruta del negocio.
+async function paradaParaStaff(negocioId, valor) {
+  if (valor === undefined || valor === null || valor === '') return null;
+  const negocio = await leerParadas(negocioId);
+  if (!ruta.paradas(negocio).some((p) => p.id === valor)) throw new HttpError(400, 'Ese emprendimiento no está en la ruta.');
+  return valor;
+}
+
 router.get('/:id/staff', requiereOperador, async (req, res) => {
   if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Negocio no encontrado.');
   const { data, error } = await supabase
-    .from('staff').select('id, usuario, nombre, activo, rol, creado_en') // nunca password_hash
+    .from('staff').select('id, usuario, nombre, activo, rol, parada_id, creado_en') // nunca password_hash
     .eq('negocio_id', req.params.id).order('creado_en');
   if (error) throw errorDb(error, 'listar staff');
   res.json({ staff: data });
@@ -486,13 +572,16 @@ router.post('/:id/staff', requiereOperador, async (req, res) => {
   const usuario = v.texto(req.body.usuario, 'usuario', { requerido: true, max: 50 }).toLowerCase();
   const password = String(req.body.password || '');
   if (password.length < 8) throw new HttpError(400, 'La contraseña debe tener al menos 8 caracteres.');
+  // Ruta de emprendedores: el puesto cuya estampa pondrá este usuario.
+  const paradaId = await paradaParaStaff(req.params.id, req.body.parada_id);
   const { data, error } = await supabase.from('staff').insert({
+    parada_id: paradaId,
     negocio_id: req.params.id,
     usuario,
     nombre: v.texto(req.body.nombre, 'nombre'),
     rol: req.body.rol === undefined ? 'staff' : v.rolStaff(req.body.rol),
     password_hash: await bcrypt.hash(password, 12),
-  }).select('id, usuario, nombre, activo, rol, creado_en').single();
+  }).select('id, usuario, nombre, activo, rol, parada_id, creado_en').single();
   if (error?.code === '23505') throw new HttpError(409, 'Ya existe un usuario con ese nombre en este negocio.');
   if (error?.code === '23503') throw new HttpError(404, 'Negocio no encontrado.');
   if (error) throw errorDb(error, 'crear staff');

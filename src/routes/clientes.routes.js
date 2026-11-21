@@ -8,6 +8,7 @@ const niveles = require('../services/niveles.service');
 const inactividad = require('../services/inactividad.service');
 const puntos = require('../services/puntos.service');
 const cashback = require('../services/cashback.service');
+const ruta = require('../services/ruta.service');
 const v = require('../utils/validacion');
 const { HttpError, errorDb } = require('../utils/errores');
 const { requiereStaff, requiereOperador } = require('../middlewares/auth.middleware');
@@ -23,7 +24,7 @@ router.get('/consulta', limiteConsulta, async (req, res) => {
   const telefono = v.telefono(req.query.telefono);
   const { data, error } = await supabase
     .from('clientes')
-    .select('id, nombre, sellos_actuales, puntos, premios_canjeados, ultima_actividad, sorpresa_pendiente')
+    .select('id, nombre, sellos_actuales, puntos, premios_canjeados, ultima_actividad, sorpresa_pendiente, ruta_visitas')
     .eq('negocio_id', negocio.id)
     .eq('telefono', telefono)
     .maybeSingle();
@@ -34,21 +35,24 @@ router.get('/consulta', limiteConsulta, async (req, res) => {
     nombre: data.nombre,
     sellos_actuales: data.sellos_actuales,
     premios_canjeados: data.premios_canjeados,
-    sellos_para_premio: negocio.sellos_para_premio,
+    sellos_para_premio: ruta.esRuta(negocio) ? ruta.meta(negocio) : negocio.sellos_para_premio,
     descripcion_premio: niveles.premioActual(negocio, estado),
-    premio_disponible: data.sellos_actuales >= negocio.sellos_para_premio,
+    premio_disponible: ruta.esRuta(negocio) ? ruta.estado(negocio, data).premio_disponible
+      : data.sellos_actuales >= negocio.sellos_para_premio,
     nivel: niveles.paraMostrar(estado),
     vigencia: inactividad.aviso(data, negocio),
     tipo_programa: negocio.tipo_programa || 'estampas',
     puntos: puntos.paraMostrar(negocio, data.puntos), // null si el negocio no usa puntos
     cashback: cashback.paraMostrar(negocio, data.puntos), // null si el negocio no usa cashback
     sorpresa: data.sorpresa_pendiente || null, // premio sorpresa que ganó y todavía no retira
+    ruta: ruta.esRuta(negocio) ? ruta.estado(negocio, data) : null, // puestos visitados, en orden
   });
 });
 
 // estado: nivel del cliente (null si el negocio no usa niveles).
 // sorpresasPendientes: premios sorpresa que ganó y todavía no se le entregan.
-function vistaStaff(c, estado, sorpresasPendientes = []) {
+// staff: quien lo ve (con ruta, su puesto y si ya lo visitó).
+function vistaStaff(c, estado, sorpresasPendientes = [], staff = null) {
   return {
     sorpresas: sorpresasPendientes,
     id: c.id,
@@ -56,9 +60,10 @@ function vistaStaff(c, estado, sorpresasPendientes = []) {
     codigo_qr: c.codigo_qr,
     sellos_actuales: c.sellos_actuales,
     premios_canjeados: c.premios_canjeados,
-    sellos_para_premio: c.negocio.sellos_para_premio,
+    sellos_para_premio: ruta.esRuta(c.negocio) ? ruta.meta(c.negocio) : c.negocio.sellos_para_premio,
     descripcion_premio: niveles.premioActual(c.negocio, estado),
-    premio_disponible: c.sellos_actuales >= c.negocio.sellos_para_premio,
+    premio_disponible: ruta.esRuta(c.negocio) ? ruta.estado(c.negocio, c).premio_disponible
+      : c.sellos_actuales >= c.negocio.sellos_para_premio,
     nivel: niveles.paraMostrar(estado),
     creado_en: c.creado_en,
     tipo_programa: c.negocio.tipo_programa || 'estampas',
@@ -74,6 +79,8 @@ function vistaStaff(c, estado, sorpresasPendientes = []) {
       factura_obligatoria: c.negocio.puntos_factura_obligatoria,
       tope_compra: c.negocio.puntos_tope_compra,
     } : null,
+    // Ruta: puestos visitados (en orden), los que faltan y el puesto de este usuario.
+    ruta: ruta.esRuta(c.negocio) ? ruta.estado(c.negocio, c, staff) : null,
   };
 }
 
@@ -89,7 +96,7 @@ async function clienteParaStaff(idOCodigo, staff) {
     if (error) throw errorDb(error, 'leer premios sorpresa');
     pendientes = data;
   }
-  return { cliente, estado, vista: vistaStaff(cliente, estado, pendientes) };
+  return { cliente, estado, vista: vistaStaff(cliente, estado, pendientes, staff) };
 }
 
 // Acepta el id del cliente o el código leído del QR (ej. "POD-2026-D5471AC9").
@@ -101,6 +108,13 @@ router.get('/:id', requiereStaff, async (req, res) => {
 router.post('/:id/sello', requiereStaff, async (req, res) => {
   if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Cliente no encontrado.');
   const r = await sellos.sumarSello(req.params.id, req.staff);
+  res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
+});
+
+// Ruta de emprendedores: el puesto del usuario le pone su estampa al cliente.
+router.post('/:id/parada', requiereStaff, async (req, res) => {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Cliente no encontrado.');
+  const r = await sellos.sumarParada(req.params.id, req.staff);
   res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
 });
 
@@ -119,6 +133,10 @@ router.post('/:id/canje', requiereStaff, async (req, res) => {
   if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Cliente no encontrado.');
   // El premio que se entrega es el del nivel ANTES de canjear; el canje puede subirlo.
   const antes = await clienteParaStaff(req.params.id, req.staff);
+  // Ruta: el premio lo entrega el organizador, no los puestos.
+  if (antes.vista.ruta && req.staff.parada_id) {
+    throw new HttpError(403, `El premio de la ruta se entrega en ${req.staff.negocio.nombre}, no en los puestos.`);
+  }
   const r = await sellos.canjearPremio(req.params.id, req.staff);
   const despues = await clienteParaStaff(req.params.id, req.staff);
   res.json({

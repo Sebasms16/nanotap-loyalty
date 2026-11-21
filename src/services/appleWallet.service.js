@@ -19,6 +19,7 @@ const puntos = require('./puntos.service');
 const cashback = require('./cashback.service');
 const sorpresas = require('./sorpresas.service');
 const festivos = require('./festivos.service');
+const ruta = require('./ruta.service');
 const log = require('../utils/logger');
 const { reglasComoTexto } = require('../utils/reglas');
 
@@ -45,6 +46,7 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
   const vigencia = inactividad.aviso(cliente, negocio);
   const conPuntos = puntos.esPuntos(negocio);
   const conCashback = cashback.esCashback(negocio);
+  const conRuta = ruta.esRuta(negocio);
   const saldo = cliente.puntos || 0;
   // Cómo se llama lo que junta el cliente, para los textos.
   const queJunta = conCashback ? 'saldo' : conPuntos ? 'puntos' : 'estampas';
@@ -55,6 +57,7 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
       // 375 × 144: el tamaño en que el iPhone muestra la franja de una storeCard. Con 123 de alto
       // la agrandaba y le recortaba ~7 % de cada lado (se cortaban la insignia del nivel y las estampas).
       ancho: 375 * escala, alto: 144 * escala, sorpresa: cliente.sorpresa_estampa, nivel: estado?.nivel.clave,
+      visitas: conRuta ? ruta.visitas(negocio, cliente) : [],
     })));
   const archivos = {
     'strip.png': tiras[0],
@@ -85,7 +88,7 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
       authenticationToken: pass.auth_token,
       webServiceURL: `${env.baseUrl}/api/wallet/apple`,
       organizationName: negocio.nombre,
-      description: `Tarjeta de ${conCashback ? 'cashback' : conPuntos ? 'puntos' : 'estampas'} ${negocio.nombre}`,
+      description: `${conRuta ? 'Ruta' : `Tarjeta de ${conCashback ? 'cashback' : conPuntos ? 'puntos' : 'estampas'}`} ${negocio.nombre}`,
       // Sin logoText si el logo ya trae el nombre (lo indica el negocio, o el logo es
       // alargado): así el logo usa todo el ancho en vez de compartirlo con el nombre.
       ...(negocio.ocultar_nombre || await marca.logoEsAncho(negocio) ? {} : { logoText: negocio.nombre }),
@@ -126,6 +129,37 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
         textAlignment: 'PKTextAlignmentRight',
         ...(puede ? { changeMessage: '¡Ya puede usar su saldo de cashback!' } : {}),
       }] : [])
+    );
+  } else if (conRuta) {
+    // Ruta: cuántos puestos lleva, el premio y cuántos le faltan. El aviso al recibir una estampa
+    // sale de un solo campo (ultima_parada), para que el iPhone muestre una sola notificación.
+    const r = ruta.estado(negocio, cliente);
+    const ultima = r.visitadas[r.visitadas.length - 1];
+    const faltanRuta = Math.max(0, r.meta - r.visitadas.length);
+    pkpass.headerFields.push({ key: 'puestos', label: 'PUESTOS', value: `${r.visitadas.length}/${r.total}` });
+    pkpass.secondaryFields.push(
+      { key: 'premio', label: 'PREMIO', value: negocio.descripcion_premio },
+      {
+        key: 'faltan',
+        label: r.canjeado ? 'ESTADO' : faltanRuta ? 'FALTAN' : 'RUTA',
+        value: r.canjeado ? 'Entregado' : faltanRuta || '¡Completa!',
+        textAlignment: 'PKTextAlignmentRight',
+      }
+    );
+    if (r.premio_disponible) {
+      pkpass.auxiliaryFields.push({ key: 'retire', label: 'RUTA COMPLETA', value: `Retire su premio en ${negocio.nombre}` });
+    }
+    pkpass.backFields.push(
+      {
+        key: 'ultima_parada',
+        label: 'Última estampa',
+        value: !ultima ? 'Todavía ninguna'
+          : r.completa ? `¡Estampa de ${ultima.nombre}! Completó la ruta: retire su premio en ${negocio.nombre}.`
+            : `¡Estampa de ${ultima.nombre}! Lleva ${r.visitadas.length} de ${r.total} puestos.`,
+        ...(ultima ? { changeMessage: '%@' } : {}),
+      },
+      { key: 'visitados', label: 'Puestos visitados', value: r.visitadas.length ? ruta.listaNumerada(r.visitadas) : 'Todavía ninguno' },
+      { key: 'pendientes', label: 'Le faltan', value: r.faltan.length ? r.faltan.map((p) => p.nombre).join(', ') : '¡Ninguno!' }
     );
   } else if (conPuntos) {
     // Saldo arriba (o abajo, si arriba va el nivel), el próximo premio y cuánto falta.

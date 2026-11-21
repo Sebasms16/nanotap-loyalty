@@ -398,3 +398,78 @@ test('mensajes a los clientes: hay que activarlos, 4 al mes, uno por día y los 
   assert.equal((await db.query('select * from tomar_notificaciones_pendientes(5)')).rows.length, 0);
   await assert.rejects(crear('2027-02-01T15:00:00Z', 'x'.repeat(151)), /check/);
 });
+
+test('ruta de emprendedores: cada puesto pone su estampa, en el orden de la visita, una vez y sin repetir', async () => {
+  const paradas = JSON.stringify([
+    { id: 'aaaa0001', nombre: 'Pulseras X' }, { id: 'aaaa0002', nombre: 'Verduras Fit' }, { id: 'aaaa0003', nombre: 'Café' },
+  ]);
+  const n = (await db.query(
+    `insert into negocios (nombre, slug, tipo_programa, sellos_para_premio, ruta_paradas)
+     values ('La Cabaña', 'cabana', 'ruta', 10, $1::jsonb) returning id`, [paradas])).rows[0].id;
+  const staff = async (usuario, parada) => (await db.query(
+    `insert into staff (negocio_id, usuario, password_hash, parada_id) values ($1, $2, 'x', $3) returning id`,
+    [n, usuario, parada])).rows[0].id;
+  const pulseras = await staff('pulseras', 'aaaa0001');
+  const verduras = await staff('verduras', 'aaaa0002');
+  const cafe = await staff('cafe', 'aaaa0003');
+  const organizador = await staff('cabana', null);
+  const persona = async (tel) => (await db.query(
+    `insert into clientes (negocio_id, nombre, telefono, correo, codigo_qr) values ($1, 'P', $2, 'p@example.com', $3) returning id`,
+    [n, tel, `CAB-${tel}`])).rows[0].id;
+  const poner = async (c, s) => (await db.query('select sumar_parada($1, $2, $3) r', [c, n, s])).rows[0].r;
+  const canjear = async (c, s) => (await db.query('select canjear_premio($1, $2, $3) r', [c, n, s])).rows[0].r;
+  const visitas = async (c) => (await db.query('select ruta_visitas from clientes where id = $1', [c])).rows[0].ruta_visitas;
+
+  // María empieza en Pulseras X; José en Verduras Fit.
+  const maria = await persona('55550001');
+  const jose = await persona('55550002');
+  let r = await poner(maria, pulseras);
+  assert.deepEqual(r.parada, { id: 'aaaa0001', nombre: 'Pulseras X' });
+  assert.equal(r.sellos_actuales, 1);
+  assert.equal(r.total_paradas, 3);
+  assert.equal(r.sellos_para_premio, 3, 'la meta nunca pasa de la cantidad de puestos');
+  await poner(jose, verduras);
+  await poner(jose, pulseras);
+  await poner(maria, cafe);
+  assert.deepEqual(await visitas(maria), ['aaaa0001', 'aaaa0003']);
+  assert.deepEqual(await visitas(jose), ['aaaa0002', 'aaaa0001']);
+
+  // El mismo puesto no puede poner dos veces; el organizador (sin puesto) no pone estampas.
+  await assert.rejects(poner(maria, pulseras), /parada_ya_visitada/);
+  await assert.rejects(poner(maria, organizador), /staff_sin_parada/);
+  // Un usuario de otro negocio tampoco.
+  await assert.rejects(db.query('select sumar_parada($1, $2, $3)', [maria, negocioA, pulseras]), /cliente_de_otro_negocio/);
+  // En la ruta no se usa sumar_sello.
+  await assert.rejects(rpc('sumar_sello', maria, n), /programa_de_ruta/);
+  // Un puesto que ya no está en la ruta no puede poner su estampa.
+  const viejo = await staff('viejo', 'ffff9999');
+  await assert.rejects(poner(jose, viejo), /parada_no_encontrada/);
+
+  // El premio: con la meta completa y una sola vez; la tarjeta queda completa.
+  await assert.rejects(canjear(maria, organizador), /sellos_insuficientes/);
+  r = await poner(maria, verduras);
+  assert.equal(r.premio_disponible, true);
+  r = await canjear(maria, organizador);
+  assert.equal(r.premios_canjeados, 1);
+  assert.equal(r.sellos_actuales, 3, 'no se restan estampas');
+  assert.deepEqual(await visitas(maria), ['aaaa0001', 'aaaa0003', 'aaaa0002']);
+  await assert.rejects(canjear(maria, organizador), /ruta_ya_canjeada/);
+
+  // El evento anota qué puesto puso cada estampa.
+  const eventos = (await db.query(`select parada from sellos_eventos where cliente_id = $1 and tipo = 'sello' order by creado_en`, [jose])).rows;
+  assert.deepEqual(eventos.map((e) => e.parada), ['aaaa0002', 'aaaa0001']);
+
+  // Resumen para el organizador.
+  const resumen = (await db.query('select resumen_ruta($1) r', [n])).rows[0].r;
+  assert.equal(resumen.inscritos, 2);
+  assert.equal(resumen.completaron, 1);
+  assert.equal(resumen.premios_entregados, 1);
+  assert.deepEqual(resumen.visitas, { aaaa0001: 2, aaaa0002: 2, aaaa0003: 1 });
+  assert.deepEqual(resumen.primeras, { aaaa0001: 1, aaaa0002: 1 });
+
+  // La ruta no se reinicia por inactividad.
+  await db.query(`update negocios set inactividad_meses = 1 where id = $1`, [n]);
+  await db.query(`update clientes set ultima_actividad = now() - interval '3 months' where id = $1`, [jose]);
+  await db.query('select reiniciar_inactivos()');
+  assert.deepEqual(await visitas(jose), ['aaaa0002', 'aaaa0001']);
+});

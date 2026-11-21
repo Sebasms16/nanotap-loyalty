@@ -901,3 +901,85 @@ test('código corto: basta con los 8 caracteres del final, escritos como sea', (
   assert.equal(codigoCorto('C8D73F9'), null);
   assert.equal(codigoCorto('C8D73F9G'), null);
 });
+
+test('ruta de emprendedores: puestos, orden de visita, meta y lo que se guarda', () => {
+  const ruta = require('../src/services/ruta.service');
+  const neg = {
+    tipo_programa: 'ruta', sellos_para_premio: 10,
+    ruta_paradas: [{ id: 'aaaa0001', nombre: 'Pulseras X' }, { id: 'aaaa0002', nombre: 'Verduras Fit' }, { id: 'aaaa0003', nombre: 'Café' }],
+  };
+  assert.equal(ruta.meta(neg), 3, 'la meta no pasa de los puestos');
+  assert.equal(ruta.meta({ ...neg, sellos_para_premio: 2 }), 2);
+  // Ids repetidos o de puestos que ya no existen no cuentan.
+  const c = { ruta_visitas: ['aaaa0002', 'zzzz', 'aaaa0002', 'aaaa0001'], premios_canjeados: 0 };
+  assert.deepEqual(ruta.visitas(neg, c), ['aaaa0002', 'aaaa0001']);
+  const e = ruta.estado(neg, c, { parada_id: 'aaaa0001' });
+  assert.deepEqual(e.visitadas.map((p) => p.nombre), ['Verduras Fit', 'Pulseras X']);
+  assert.deepEqual(e.faltan.map((p) => p.nombre), ['Café']);
+  assert.equal(e.mi_parada.nombre, 'Pulseras X');
+  assert.equal(e.ya_visitada, true);
+  assert.equal(e.premio_disponible, false);
+  assert.equal(ruta.estado(neg, { ruta_visitas: ['aaaa0001', 'aaaa0002', 'aaaa0003'], premios_canjeados: 0 }).premio_disponible, true);
+  assert.equal(ruta.estado(neg, { ruta_visitas: ['aaaa0001', 'aaaa0002', 'aaaa0003'], premios_canjeados: 1 }).premio_disponible, false);
+  // URL de la franja de Google: ida y vuelta, y basura descartada.
+  assert.equal(ruta.paraUrl(neg, c), 'aaaa0002.aaaa0001');
+  assert.deepEqual(ruta.desdeUrl(neg, 'aaaa0002.<script>.aaaa0001.aaaa0002'), ['aaaa0002', 'aaaa0001']);
+  // Al guardar: los puestos conservan su id, los nuevos reciben uno, y se validan los nombres.
+  const guardadas = ruta.paraGuardar([{ id: 'aaaa0001', nombre: '  Pulseras   X ' }, { nombre: 'Miel' }]);
+  assert.equal(guardadas[0].id, 'aaaa0001');
+  assert.equal(guardadas[0].nombre, 'Pulseras X');
+  assert.match(guardadas[1].id, /^[0-9a-f]{8}$/);
+  assert.throws(() => ruta.paraGuardar([{ nombre: 'Miel' }, { nombre: 'miel' }]), /repetido/);
+  assert.throws(() => ruta.paraGuardar([{ nombre: '' }]), /nombre/);
+  assert.throws(() => ruta.paraGuardar(Array.from({ length: 13 }, (_, i) => ({ nombre: `P${i}` }))), /hasta 12/);
+});
+
+test('ruta de emprendedores: tarjetas de Apple y Google y la franja en el orden de la visita', async () => {
+  const sharp = require('sharp');
+  const marca = require('../src/services/marca.service');
+  const color = (hex) => sharp({ create: { width: 60, height: 60, channels: 3, background: hex } }).png().toBuffer();
+  const [rojo, verde] = await Promise.all([color('#ff0000'), color('#00ff00')]);
+  const neg = {
+    ...negocio, tipo_programa: 'ruta', sellos_para_premio: 3, descripcion_premio: 'Café y queque', color_fondo_sellos: '#ffffff',
+    ruta_paradas: [{ id: 'aaaa0001', nombre: 'Pulseras X', logo_url: rojo }, { id: 'aaaa0002', nombre: 'Verduras Fit', logo_url: verde },
+      { id: 'aaaa0003', nombre: 'Café', logo_url: null }],
+  };
+  // La primera casilla lleva el logo del primer puesto visitado.
+  const pixel = async (png, x) => {
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    const i = (Math.round(info.height / 2) * info.width + x) * info.channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const { distribuirEstampas } = require('../src/services/imagen.service');
+  const { centros } = distribuirEstampas(3, 750, 246);
+  const empiezaVerde = await marca.tiraDelNegocio(neg, 0, { visitas: ['aaaa0002', 'aaaa0001'] });
+  const empiezaRojo = await marca.tiraDelNegocio(neg, 0, { visitas: ['aaaa0001', 'aaaa0002'] });
+  assert.deepEqual(await pixel(empiezaVerde, Math.round(centros[0].x)), [0, 255, 0]);
+  assert.deepEqual(await pixel(empiezaRojo, Math.round(centros[0].x)), [255, 0, 0]);
+  assert.deepEqual(await pixel(empiezaRojo, Math.round(centros[2].x)), [255, 255, 255], 'la que falta es un aro, no un logo');
+  // Cambiar un logo cambia la versión de la franja (Google la vuelve a descargar).
+  assert.notEqual(marca.versionTira(neg), marca.versionTira({ ...neg, ruta_paradas: [...neg.ruta_paradas.slice(0, 2), { id: 'aaaa0003', nombre: 'Café', logo_url: 'https://x/y.png' }] }));
+
+  const conCliente = { ...cliente, sellos_actuales: 2, premios_canjeados: 0, ruta_visitas: ['aaaa0002', 'aaaa0001'] };
+  const objeto = googleWallet.construirObjeto(conCliente, neg);
+  assert.match(objeto.heroImage.sourceUri.uri, /estampas\.png\?ruta=aaaa0002\.aaaa0001&v=/);
+  assert.equal(objeto.loyaltyPoints.balance.string, '2 / 3');
+  assert.match(objeto.textModulesData.find((m) => m.id === 'visitados').body, /1\. Verduras Fit\n2\. Pulseras X/);
+  assert.equal(objeto.textModulesData.find((m) => m.id === 'pendientes').body, 'Café');
+
+  const pass = { serial_number: 'serial-ruta', auth_token: 'a'.repeat(48), ultima_actualizacion: new Date().toISOString() };
+  const json = async (c) => JSON.parse(leerZip(await appleWallet.generarPass({ cliente: c, negocio: neg, pass }))['pass.json'].toString('utf8')).storeCard;
+  const tarjeta = await json(conCliente);
+  assert.equal(tarjeta.headerFields[0].value, '2/3');
+  assert.equal(tarjeta.secondaryFields.find((c) => c.key === 'faltan').value, 1);
+  const ultima = tarjeta.backFields.find((c) => c.key === 'ultima_parada');
+  assert.equal(ultima.value, '¡Estampa de Pulseras X! Lleva 2 de 3 puestos.');
+  assert.equal(ultima.changeMessage, '%@');
+  // Un solo aviso por estampa: ningún otro campo tiene changeMessage.
+  const conAviso = [...tarjeta.headerFields, ...tarjeta.secondaryFields, ...tarjeta.auxiliaryFields, ...tarjeta.backFields]
+    .filter((c) => c.changeMessage).map((c) => c.key);
+  assert.deepEqual(conAviso, ['ultima_parada']);
+  const completa = await json({ ...conCliente, sellos_actuales: 3, ruta_visitas: ['aaaa0002', 'aaaa0001', 'aaaa0003'] });
+  assert.match(completa.backFields.find((c) => c.key === 'ultima_parada').value, /Completó la ruta: retire su premio en PodoSport/);
+  assert.equal(completa.auxiliaryFields[0].key, 'retire');
+});

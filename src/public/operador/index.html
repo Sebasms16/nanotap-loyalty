@@ -108,7 +108,16 @@
               <label class="casilla"><input type="radio" name="n-tipo" value="estampas" checked> Estampas: una por compra, y al completarlas, el premio</label>
               <label class="casilla"><input type="radio" name="n-tipo" value="puntos"> Puntos: según el monto de la compra, y se cambian por premios de un catálogo</label>
               <label class="casilla"><input type="radio" name="n-tipo" value="cashback"> Cashback: un % de cada compra vuelve como saldo en colones, para pagar en otra compra</label>
+              <label class="casilla"><input type="radio" name="n-tipo" value="ruta"> Ruta de emprendedores (eventos): cada emprendimiento pone su propia estampa, en el orden en que la persona los visite</label>
             </fieldset>
+
+            <!-- Ruta de emprendedores -->
+            <div id="n-config-ruta" class="mensaje aviso" hidden>
+              La tarjeta es del organizador (ej. la cabaña del evento) y tiene una estampa por emprendimiento: el logo de cada uno.
+              Se llenan en el orden en que la persona visita los puestos. Los <strong>emprendimientos, sus logos y sus usuarios</strong>
+              se agregan en el detalle del negocio (botón «Ver»), después de guardarlo. El premio se entrega una sola vez por persona,
+              con un usuario del organizador (sin emprendimiento asignado).
+            </div>
 
             <!-- Programa de cashback -->
             <div id="n-config-cashback" hidden>
@@ -271,7 +280,7 @@
             </div>
             <div class="fila" id="n-fila-premio-estampas">
               <div class="campo">
-                <label for="n-sellos">Estampas para premio</label>
+                <label for="n-sellos" id="n-sellos-etiqueta">Estampas para premio</label>
                 <input id="n-sellos" type="number" min="1" max="30" value="10">
               </div>
               <div class="campo">
@@ -319,7 +328,7 @@
               </div>
             </fieldset>
 
-            <fieldset class="campo">
+            <fieldset class="campo" id="n-campo-niveles">
               <legend>Niveles por temporada <span class="opcional">(opcional)</span></legend>
               <label class="casilla"><input id="n-niveles-activos" type="checkbox"> Activar niveles: Bronce, Plata, Oro y Diamante
                 <span class="insignias-niveles" aria-hidden="true"><img src="/img/insignias/bronce.svg" alt="" width="22" height="22"><img src="/img/insignias/plata.svg" alt="" width="22" height="22"><img src="/img/insignias/oro.svg" alt="" width="22" height="22"><img src="/img/insignias/diamante.svg" alt="" width="22" height="22"></span></label>
@@ -350,7 +359,7 @@
               </div>
             </fieldset>
 
-            <fieldset class="campo">
+            <fieldset class="campo" id="n-campo-inactividad">
               <legend>Reinicio por inactividad <span class="opcional">(opcional)</span></legend>
               <label class="casilla"><input id="n-inactividad-activa" type="checkbox"> Reiniciar la tarjeta si el cliente deja de venir</label>
               <div id="n-inactividad-config" hidden>
@@ -499,6 +508,33 @@
           <div id="analisis-negocio" class="contenido-desplegable"></div>
         </details>
 
+        <!-- Ruta de emprendedores: los puestos del evento -->
+        <div class="tarjeta" id="bloque-ruta" hidden>
+          <h3>Emprendimientos de la ruta</h3>
+          <p class="suave">Cada emprendimiento es una estampa (su logo) y tiene su usuario: al escanear, ese usuario solo puede poner
+            <strong>su</strong> estampa. La tarjeta las acomoda en el orden en que cada persona visita los puestos. Hasta 12.</p>
+          <div class="tabla-scroll">
+            <table>
+              <thead><tr><th>Logo</th><th>Emprendimiento</th><th>Usuarios</th><th></th></tr></thead>
+              <tbody id="tabla-paradas"></tbody>
+            </table>
+          </div>
+          <form id="form-parada" style="margin-top:1rem" novalidate>
+            <div class="fila">
+              <div class="campo"><label for="p-nombre">Nombre del emprendimiento</label><input id="p-nombre" type="text" maxlength="40" required></div>
+              <div class="campo"><label for="p-logo">Logo <span class="opcional">(es la estampa; cuadrado, PNG)</span></label>
+                <input id="p-logo" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></div>
+            </div>
+            <div class="fila">
+              <div class="campo"><label for="p-usuario">Usuario del puesto <span class="opcional">(opcional; se puede crear después)</span></label>
+                <input id="p-usuario" type="text" autocapitalize="none" placeholder="ej. pulseras"></div>
+              <div class="campo"><label for="p-password">Contraseña (mín. 8)</label><input id="p-password" type="text" autocomplete="off"></div>
+              <button class="boton" type="submit" style="align-self:flex-end;margin-bottom:1rem">Agregar emprendimiento</button>
+            </div>
+          </form>
+          <div id="error-ruta" class="mensaje error" hidden></div>
+        </div>
+
         <div class="tarjeta">
           <h3>Staff y administradores</h3>
           <p class="suave">El <strong>administrador</strong> (normalmente el dueño) hace lo mismo que el staff y además ve el
@@ -519,6 +555,10 @@
                 <option value="staff">Staff: suma sellos y canjea</option>
                 <option value="administrador">Administrador (dueño): también ve el análisis</option>
               </select>
+            </div>
+            <div class="campo" id="s-campo-parada" hidden>
+              <label for="s-parada">Emprendimiento</label>
+              <select id="s-parada"></select>
             </div>
             <button class="boton" type="submit" style="align-self:flex-end;margin-bottom:1rem">Crear usuario</button>
           </form>

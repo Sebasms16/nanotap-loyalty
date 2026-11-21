@@ -31,6 +31,13 @@ const ERRORES_SQL = {
   puntos_insuficientes: [409, 'El cliente no tiene suficientes puntos para ese premio.'],
   sorpresa_no_encontrada: [404, 'No se encontró ese premio sorpresa.'],
   sorpresa_ya_entregada: [409, 'Ese premio sorpresa ya se entregó.'],
+  // Ruta de emprendedores
+  programa_de_ruta: [409, 'Esta es una ruta: cada emprendimiento pone su propia estampa.'],
+  programa_sin_ruta: [409, 'Este negocio no es una ruta de emprendedores.'],
+  staff_sin_parada: [403, 'Este usuario no está asignado a ningún emprendimiento de la ruta. Solo puede entregar el premio.'],
+  parada_no_encontrada: [409, 'El emprendimiento de este usuario ya no está en la ruta.'],
+  parada_ya_visitada: [409, 'Esta persona ya tiene la estampa de este emprendimiento.'],
+  ruta_ya_canjeada: [409, 'Esta persona ya retiró el premio de la ruta.'],
 };
 
 // parametros: lo que identifica sobre qué se actúa (por defecto, el cliente).
@@ -63,6 +70,8 @@ async function ejecutar(funcion, tipo, clienteId, staff, extra = {}, parametros 
 
 module.exports = {
   sumarSello: (clienteId, staff) => ejecutar('sumar_sello', 'sello', clienteId, staff),
+  // Ruta: el puesto sale del usuario (staff.parada_id); lo revisa la función SQL.
+  sumarParada: (clienteId, staff) => ejecutar('sumar_parada', 'parada', clienteId, staff),
   canjearPremio: (clienteId, staff) => ejecutar('canjear_premio', 'canje', clienteId, staff),
   // El tope por compra no aplica al administrador del negocio (lo revisa la función SQL).
   sumarPuntos: (clienteId, staff, { monto, factura }) => ejecutar('sumar_puntos', 'puntos', clienteId, staff, {

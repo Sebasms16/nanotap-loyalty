@@ -32,7 +32,8 @@ const MESES_POR_DEFECTO = 3;
 const DESFASE_CR_MS = 6 * 60 * 60 * 1000;
 const ZONA = 'America/Costa_Rica';
 
-const activos = (negocio) => Boolean(negocio?.niveles_activos);
+// La ruta de emprendedores (un evento) no usa niveles.
+const activos = (negocio) => Boolean(negocio?.niveles_activos) && negocio.tipo_programa !== 'ruta';
 
 // Los cuatro niveles con lo que eligió el negocio. Un premio vacío usa el premio general.
 // `tarjetas` es la meta para llegar al nivel, en la unidad del programa: tarjetas

@@ -1,12 +1,13 @@
 // RF-05 / RF-06: escanear QR → ver cliente → sumar sello o canjear premio.
 (function () {
-  const { $, api, mensaje, toast, aplicarMarca, circulosSellos, almacen, descargar, el, insigniaNivel } = window.NT;
+  const { $, api, mensaje, toast, aplicarMarca, circulosSellos, listaRuta, almacen, descargar, el, insigniaNivel } = window.NT;
   const token = almacen.leer('nt_staff_token');
   if (!token) return location.replace('/staff/login');
 
   let negocio = null;
   let cliente = null;
   let rol = 'staff'; // el administrador puede registrar compras sobre el tope
+  let parada = null; // ruta de emprendedores: el puesto de este usuario (null = organizador)
   let lector = null;
   let ocupado = false;
 
@@ -304,8 +305,36 @@
       boton);
   }
 
+  // --- Ruta de emprendedores ---------------------------------------------------
+  // El usuario de un puesto pone SU estampa; el organizador (sin puesto) entrega el premio.
+  function pintarRuta() {
+    const r = cliente.ruta;
+    $('#bloque-puntos').hidden = true;
+    $('#sellos').hidden = false;
+    $('#contador').replaceChildren(String(r.visitadas.length), ' ', el('small', {}, `de ${r.total} puestos`));
+    $('#sellos').replaceChildren(listaRuta(r));
+    const puedePoner = Boolean(r.mi_parada) && !r.ya_visitada;
+    $('#sumar').hidden = !puedePoner;
+    if (r.mi_parada) $('#sumar').textContent = `+ Poner estampa de ${r.mi_parada.nombre}`;
+    const aviso = r.mi_parada
+      ? (r.ya_visitada ? `✓ Ya tiene la estampa de ${r.mi_parada.nombre}.` : '')
+      : (r.canjeado ? '' : r.premio_disponible ? '' : `Le faltan ${r.meta - r.visitadas.length} puestos para el premio.`);
+    mensaje($('#aviso-ruta'), aviso, r.ya_visitada ? 'exito' : 'aviso');
+    $('#premio').hidden = !(r.premio_disponible || r.canjeado);
+    $('#premio').textContent = r.canjeado ? '✓ Ya retiró el premio de la ruta.'
+      : r.premio_disponible ? (r.mi_parada ? `🎉 ¡Completó la ruta! El premio se retira en ${negocio.nombre}.`
+        : `🎉 Ruta completa. Premio: ${cliente.descripcion_premio}`) : '';
+    // Solo el organizador entrega el premio.
+    $('#canjear').hidden = !(r.premio_disponible && !r.mi_parada);
+    reiniciarCanje();
+    $('#canjeados').textContent = '';
+    $('#nivel').hidden = true;
+  }
+
   function pintarSellos(nuevaSorpresa = null) {
     pintarSorpresas(nuevaSorpresa);
+    if (cliente.ruta) return pintarRuta();
+    mensaje($('#aviso-ruta'), '');
     if (cliente.puntos) return pintarPuntos();
     if (cliente.cashback) return pintarCashback();
     $('#bloque-puntos').hidden = true;
@@ -354,6 +383,12 @@
     const boton = $('#sumar');
     boton.disabled = true; // evita sumar dos sellos por un doble toque
     try {
+      if (cliente.ruta) {
+        const r = await llamar(`/api/clientes/${cliente.id}/parada`, { metodo: 'POST' });
+        actualizar(r);
+        toast(r.premio_disponible ? `¡Estampa puesta! Completó la ruta 🎉` : `Estampa de ${r.parada.nombre} ✓ (${r.sellos_actuales}/${r.total_paradas})`, 'exito');
+        return;
+      }
       const r = await llamar(`/api/clientes/${cliente.id}/sello`, { metodo: 'POST' });
       actualizar(r);
       if (r.sorpresa) {
@@ -390,6 +425,7 @@
       actualizar(r);
       const nivel = r.subio_de_nivel && r.cliente?.nivel?.nivel;
       toast(nivel ? `Premio canjeado ✓ ¡Subió a nivel ${nivel.nombre}!` : 'Premio canjeado ✓', 'exito');
+      if (cliente.ruta) cargarResumenRuta();
     } catch (e) {
       toast(e.message, 'error');
       reiniciarCanje();
@@ -397,6 +433,28 @@
       boton.disabled = false;
     }
   });
+
+  // Resumen de la ruta (organizador): visitas de cada puesto y premios entregados.
+  async function cargarResumenRuta() {
+    try {
+      const r = await llamar('/api/staff/ruta');
+      const dato = (valor, texto) => el('div', { class: 'dato-ruta' }, el('strong', {}, numero(valor)), el('span', {}, texto));
+      const mayor = Math.max(1, ...r.paradas.map((p) => p.visitas));
+      $('#resumen-ruta').replaceChildren(
+        el('div', { class: 'datos-ruta' },
+          dato(r.inscritos, 'personas inscritas'),
+          dato(r.completaron, r.meta >= r.total ? 'completaron la ruta' : `llegaron a ${r.meta} puestos`),
+          dato(r.premios_entregados, 'premios entregados')),
+        el('h4', { style: 'margin:1rem 0 0.4rem' }, 'Visitas por emprendimiento'),
+        ...r.paradas.map((p) => el('div', { class: 'barra-ruta' },
+          el('span', { class: 'nombre' }, p.logo_url ? el('img', { src: p.logo_url, alt: '' }) : null, p.nombre),
+          el('span', { class: 'pista' }, el('i', { style: `width:${Math.round((p.visitas / mayor) * 100)}%` })),
+          el('span', { class: 'cuanto' }, numero(p.visitas), p.primeras ? el('small', {}, ` · ${numero(p.primeras)} empezaron aquí`) : null))));
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+  $('#recargar-ruta').addEventListener('click', cargarResumenRuta);
 
   // --- Exportación ---------------------------------------------------------
   async function exportar(tipo) {
@@ -423,6 +481,17 @@
       if (negocio.tipo_programa === 'puntos') {
         document.title = `Staff · ${negocio.nombre} · Puntos`;
         $('#exportar-eventos').textContent = 'Historial de puntos';
+      }
+      if (negocio.tipo_programa === 'ruta') {
+        parada = r.staff.parada;
+        // El puesto ve su nombre arriba; el organizador, el resumen de la ruta.
+        $('#titulo').textContent = parada ? `${parada.nombre} · ${negocio.nombre}` : negocio.nombre;
+        document.title = `Staff · ${parada ? parada.nombre : negocio.nombre} · Ruta`;
+        $('#exportar-eventos').textContent = 'Historial de estampas';
+        if (rol === 'administrador') { $('#seccion-ruta').hidden = false; cargarResumenRuta(); }
+        if (!parada && rol !== 'administrador') {
+          mensaje($('#error'), 'Este usuario no tiene un emprendimiento asignado: solo puede entregar el premio de la ruta.', 'aviso');
+        }
       }
       if (negocio.tipo_programa === 'cashback') {
         document.title = `Staff · ${negocio.nombre} · Cashback`;
