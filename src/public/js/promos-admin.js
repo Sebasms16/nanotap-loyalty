@@ -67,7 +67,23 @@
     function pintarEnlaces() {
       const url = `${location.origin}/${estado.negocio.slug}/promos`;
       const avisoInactivas = operador && !estado.ajustes.promos_activas
-        ? el('p', { class: 'mensaje aviso' }, 'La página está apagada: los clientes no la ven y el administrador del negocio no puede editarla. Actívela en Ajustes.') : null;
+        ? el('div', { class: 'mensaje aviso fila', style: 'align-items:center;justify-content:space-between' },
+          el('span', {}, 'La página está apagada: quien abre el enlace ve «no está disponible» y el administrador del negocio no puede editarla.'),
+          el('button', {
+            class: 'boton chico', type: 'button',
+            onclick: async (evento) => {
+              const boton = evento.currentTarget; // después del await, currentTarget ya es null
+              boton.disabled = true;
+              try {
+                await llamar('/ajustes', { metodo: 'PATCH', cuerpo: { promos_activas: true } });
+                toast('Página de promociones activada', 'exito');
+                await cargar();
+              } catch (e) {
+                toast(e.message, 'error');
+                boton.disabled = false;
+              }
+            },
+          }, 'Activar ahora')) : null;
       enlaces.replaceChildren(...[avisoInactivas].filter(Boolean), el('div', { class: 'fila pa-fila-enlace' },
         el('span', { class: 'suave' }, 'Página de promociones: ', el('a', { href: url, target: '_blank', rel: 'noopener' }, url.replace(/^https?:\/\//, ''))),
         botonEnlace('Enlace para tarjetas NFC', { o: 'nfc' }),
