@@ -1031,3 +1031,47 @@ test('promociones: mensaje de WhatsApp, números, vigencia y validación', () =>
   assert.equal(r.desde.toISOString(), '2026-12-04T06:00:00.000Z');
   assert.equal(r.anteriorDesde.toISOString(), '2026-11-27T06:00:00.000Z');
 });
+
+test('importar: CSV de Excel (coma, punto y coma, comillas, tildes), columnas y montos', () => {
+  const imp = require('../src/services/importar.service');
+  // Excel en español separa con punto y coma; los campos con separador van entre comillas.
+  const filas = imp.leerCsv('﻿N° Factura;Cédula;Monto Total\r\nFE-1;"3-101-123456";"₡125.000,50"\r\n\r\nFE-2;1-1111-1111;80 000\r\n');
+  assert.deepEqual(filas, [['N° Factura', 'Cédula', 'Monto Total'], ['FE-1', '3-101-123456', '₡125.000,50'], ['FE-2', '1-1111-1111', '80 000']]);
+  assert.deepEqual(imp.leerCsv('a,b\n"x, y","con ""comillas"""\n'), [['a', 'b'], ['x, y', 'con "comillas"']]);
+  assert.equal(imp.normalizarEncabezado('N° Factura'), 'n_factura');
+  assert.deepEqual(imp.mapearColumnas(filas[0], 'compras'), { identificacion: 1, monto: 2, factura: 0 });
+  assert.deepEqual(imp.mapearColumnas(['Teléfono', 'Razón social', 'E-mail'], 'clientes'), { telefono: 0, correo: 2, nombre_comercial: 1 });
+
+  assert.equal(imp.monto('₡125.000,50'), 125001);
+  assert.equal(imp.monto('125,000.50'), 125001);
+  assert.equal(imp.monto('125.000'), 125000);
+  assert.equal(imp.monto('125,000'), 125000);
+  assert.equal(imp.monto('1250,5'), 1251);
+  assert.equal(imp.monto('80 000'), 80000);
+  assert.equal(imp.monto('CRC 15000'), 15000);
+  assert.equal(imp.monto('-500'), null);
+  assert.equal(imp.monto('abc'), null);
+  assert.equal(imp.monto('0'), null);
+
+  assert.equal(imp.puntosPor({ tipo_programa: 'puntos', colones_por_punto: 1000 }, 125999), 125);
+  assert.equal(imp.puntosPor({ tipo_programa: 'cashback', cashback_porcentaje: '2.5' }, 100000), 2500);
+});
+
+test('importar clientes: revisa el archivo antes de tocar la base de datos', () => {
+  const imp = require('../src/services/importar.service');
+  const csv = 'Negocio,Cédula,Nombre,Teléfono,Correo\n'
+    + 'Pulpería La Esquina,3-101-123456,Ana,8888-7777,ANA@X.COM\n'
+    + 'Bar El Mirador,,,88886666,\n'
+    + 'Repetido,,Luis,+506 8888 7777,\n'
+    + 'Sin teléfono,,Eva,,\n'
+    + 'Correo malo,,Leo,88885555,no-es-correo\n';
+  const r = imp.revisarClientes({ slug: 'distri' }, csv);
+  assert.equal(r.filas, 5);
+  assert.deepEqual(r.listas.map((c) => [c.fila, c.nombre, c.nombre_comercial, c.telefono, c.correo]),
+    [[2, 'Ana', 'Pulpería La Esquina', '88887777', 'ana@x.com'], [3, 'Bar El Mirador', 'Bar El Mirador', '88886666', null]]);
+  assert.ok(r.listas.every((c) => /^DIS-\d{4}-[0-9A-F]{8}$/.test(c.codigo_qr)));
+  assert.deepEqual(r.errores.map((e) => e.fila), [4, 5, 6]);
+  assert.match(r.errores[0].error, /repetido/);
+  assert.throws(() => imp.revisarClientes({ slug: 'distri' }, 'Correo\nx@x.com\n'), /teléfono y nombre/);
+  assert.throws(() => imp.revisarClientes({ slug: 'distri' }, 'Telefono,Nombre\n'), /no tiene filas/);
+});

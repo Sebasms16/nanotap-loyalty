@@ -67,7 +67,7 @@ async function delNegocio(negocio, clavePeriodo, ahora = new Date()) {
   });
   return {
     periodo: { clave: periodo.clave, nombre: periodo.nombre, unidad: periodo.unidad },
-    negocio: { nombre: negocio.nombre, sellos_para_premio: negocio.sellos_para_premio },
+    negocio: { nombre: negocio.nombre, sellos_para_premio: negocio.sellos_para_premio, tipo_programa: negocio.tipo_programa || 'estampas' },
     ...datos,
     niveles: temporada ? clientesPorNivel(negocio, datos.niveles, temporada) : null,
   };

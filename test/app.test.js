@@ -358,3 +358,15 @@ test('promociones: la página existe y la administración exige sesión', async 
   const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
   assert.equal((await pedir('/api/promos/admin/no-uuid', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
 });
+
+test('puntos para empresas: importar y anular exigen sesión', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const cliente = '22222222-2222-4222-8222-222222222222';
+  assert.equal((await pedir('/staff/importar')).status, 200);
+  assert.equal((await pedir(`/api/puntos/${id}/importar/compras?probar=1`, { method: 'POST', body: 'a,b' })).status, 401);
+  assert.equal((await pedir(`/api/puntos/${id}/importaciones`)).status, 401);
+  assert.equal((await pedir(`/api/clientes/${cliente}/compras`)).status, 401);
+  assert.equal((await pedir(`/api/clientes/${cliente}/compras/${cliente}/anular`, json({ motivo: 'x' }))).status, 401);
+  const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
+  assert.equal((await pedir('/api/puntos/no-uuid/importaciones', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+});

@@ -57,6 +57,8 @@ function vistaStaff(c, estado, sorpresasPendientes = [], staff = null) {
     sorpresas: sorpresasPendientes,
     id: c.id,
     nombre: [c.nombre, c.primer_apellido, c.segundo_apellido].filter(Boolean).join(' '),
+    nombre_comercial: c.nombre_comercial || null, // clientes que son negocios
+    identificacion: c.negocio.clientes_empresa ? c.identificacion || null : undefined,
     codigo_qr: c.codigo_qr,
     sellos_actuales: c.sellos_actuales,
     premios_canjeados: c.premios_canjeados,
@@ -115,6 +117,32 @@ router.post('/:id/sello', requiereStaff, async (req, res) => {
 router.post('/:id/parada', requiereStaff, async (req, res) => {
   if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Cliente no encontrado.');
   const r = await sellos.sumarParada(req.params.id, req.staff);
+  res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
+});
+
+// Últimas compras del cliente (puntos o cashback), con las anuladas marcadas.
+router.get('/:id/compras', requiereStaff, async (req, res) => {
+  const { cliente } = await clienteParaStaff(req.params.id, req.staff);
+  const { data, error } = await supabase.from('sellos_eventos')
+    .select('id, creado_en, cantidad, monto, factura, anulado_en, motivo, lote, staff:staff!staff_id(nombre, usuario)')
+    .eq('cliente_id', cliente.id).eq('tipo', 'puntos').order('creado_en', { ascending: false }).limit(20);
+  if (error) throw errorDb(error, 'leer compras del cliente');
+  res.json({
+    compras: data.map((e) => ({
+      id: e.id, creado_en: e.creado_en, cantidad: e.cantidad, monto: e.monto, factura: e.factura,
+      anulada: Boolean(e.anulado_en), motivo: e.motivo, importada: Boolean(e.lote),
+      registro: e.lote ? 'Archivo importado' : e.staff ? (e.staff.nombre || e.staff.usuario) : 'Nanotap',
+    })),
+    puede_anular: req.staff.rol === 'administrador',
+  });
+});
+
+// Anular una compra (devolución o error al digitar): solo el administrador del negocio.
+router.post('/:id/compras/:evento/anular', requiereStaff, async (req, res) => {
+  if (!v.esUuid(req.params.id) || !v.esUuid(req.params.evento)) throw new HttpError(404, 'No se encontró esa compra.');
+  if (req.staff.rol !== 'administrador') throw new HttpError(403, 'Solo el administrador del negocio puede anular compras.');
+  const motivo = v.texto(req.body.motivo, 'motivo', { requerido: true, max: 200 });
+  const r = await sellos.anularCompra(req.params.id, req.staff, req.params.evento, motivo);
   res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
 });
 

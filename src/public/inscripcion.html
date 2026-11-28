@@ -22,6 +22,11 @@
       <h2>Obtenga su tarjeta digital</h2>
       <p class="suave">Se guarda en Apple Wallet o Google Wallet. No necesita instalar ninguna app.</p>
 
+      <!-- Clientes que son negocios (ej. pulperías de una distribuidora) -->
+      <div class="campo" id="campo-comercial" hidden>
+        <label for="nombre_comercial">Nombre de su negocio</label>
+        <input id="nombre_comercial" name="nombre_comercial" type="text" autocomplete="organization" maxlength="80" placeholder="Ej. Pulpería La Esquina">
+      </div>
       <div class="fila">
         <div class="campo">
           <label for="nombre">Nombre</label>
@@ -52,7 +57,7 @@
           <input id="fecha_nacimiento" name="fecha_nacimiento" type="date" autocomplete="bday">
         </div>
         <div class="campo">
-          <label for="identificacion">Cédula <span class="opcional">(opcional)</span></label>
+          <label for="identificacion"><span id="etiqueta-identificacion">Cédula</span> <span class="opcional">(opcional)</span></label>
           <input id="identificacion" name="identificacion" type="text" inputmode="numeric" maxlength="30">
         </div>
       </div>

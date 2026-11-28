@@ -291,6 +291,7 @@
     mostrarNiveles();
     abrirFestivo(n);
     $('#n-notificaciones').checked = Boolean(n?.notificaciones_activas);
+    $('#n-empresa').checked = Boolean(n?.clientes_empresa);
     $('#n-reglas').value = (n?.reglas_lista || []).join('\n');
     reglasAlAbrir = $('#n-reglas').value;
     $('#n-logo-aviso').hidden = true;
@@ -1202,6 +1203,7 @@
       fondo_estampas_efecto: $('#n-fondo-efecto').value,
       ...datosDeFestivo(),
       notificaciones_activas: $('#n-notificaciones').checked,
+      clientes_empresa: $('#n-empresa').checked,
     };
     if ($('#n-sello-quitar').checked) cuerpo.sello_url = null;
     if ($('#n-sorpresa-quitar').checked && !$('#n-sorpresa').files[0]) cuerpo.sorpresa_estampa_url = null;
@@ -1250,6 +1252,10 @@
     $('#promos-negocio').replaceChildren();
     promosDe = null;
     $('#promos-detalle').open = false;
+    $('#importar-negocio').replaceChildren();
+    importarDe = null;
+    $('#importar-detalle').open = false;
+    $('#importar-detalle').hidden = !['puntos', 'cashback'].includes(n.tipo_programa);
     $('#detalle').hidden = false;
     $('#detalle').scrollIntoView({ behavior: 'smooth' });
   }
@@ -1265,6 +1271,14 @@
     });
   }
   $('#analisis-detalle').addEventListener('toggle', () => { if ($('#analisis-detalle').open) montarAnalisisNegocio(); });
+
+  // Importar compras y clientes (puntos o cashback): se carga al desplegarlo.
+  let importarDe = null;
+  $('#importar-detalle').addEventListener('toggle', () => {
+    if (!$('#importar-detalle').open || !seleccionado || importarDe === seleccionado.id) return;
+    importarDe = seleccionado.id;
+    window.NT.importarAdmin.montar($('#importar-negocio'), { negocioId: seleccionado.id, token, programa: seleccionado.tipo_programa, alNoAutorizado: salir });
+  });
 
   // Promociones: también se cargan recién al desplegarlas.
   let promosDe = null;

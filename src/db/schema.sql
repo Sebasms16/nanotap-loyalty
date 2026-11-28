@@ -162,6 +162,8 @@ alter table negocios add column if not exists promos_subtitulo text;
 alter table negocios add column if not exists promos_whatsapp text;
 alter table negocios add column if not exists promos_mensaje text;
 alter table negocios add column if not exists promos_portada_url text;
+-- Clientes que son negocios: el formulario de inscripción pide el nombre comercial y la cédula jurídica.
+alter table negocios add column if not exists clientes_empresa boolean not null default false;
 
 -- =========================================================
 -- STAFF (usuarios del negocio que suman sellos)
@@ -192,7 +194,7 @@ create table if not exists clientes (
   primer_apellido text,
   segundo_apellido text,
   telefono text not null,                     -- normalizado: solo dígitos, sin prefijo 506
-  correo text not null,
+  correo text,                                -- obligatorio al inscribirse; los importados pueden no tenerlo
   fecha_nacimiento date,
   identificacion text,
   acepto_terminos boolean not null default false,
@@ -212,6 +214,12 @@ alter table clientes add column if not exists sorpresa_pendiente text;
 alter table clientes add column if not exists sorpresa_estampa integer;
 -- Ruta de emprendedores: ids de las paradas visitadas, en el orden en que las visitó.
 alter table clientes add column if not exists ruta_visitas jsonb not null default '[]';
+-- Clientes que son negocios (ej. pulperías de una distribuidora): su nombre comercial; la cédula
+-- jurídica va en identificacion. importado_en: vino de un archivo (importar_clientes); no ha aceptado
+-- los términos hasta que llena el formulario para sacar su tarjeta.
+alter table clientes add column if not exists nombre_comercial text;
+alter table clientes add column if not exists importado_en timestamptz;
+alter table clientes alter column correo drop not null;
 
 -- =========================================================
 -- EVENTOS DE SELLOS Y CANJES (auditoría completa)
@@ -221,7 +229,7 @@ create table if not exists sellos_eventos (
   cliente_id uuid not null references clientes(id) on delete cascade,
   staff_id uuid references staff(id) on delete set null,
   -- reinicio: volvió a cero por inactividad; puntos / canje_puntos: programa de puntos
-  tipo text not null check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos')),
+  tipo text not null check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion')),
   creado_en timestamptz not null default now(),
   cantidad integer,  -- puntos sumados (+) o gastados (-)
   monto integer,     -- monto de la compra en colones
@@ -230,12 +238,20 @@ create table if not exists sellos_eventos (
 );
 alter table sellos_eventos drop constraint if exists sellos_eventos_tipo_check;
 alter table sellos_eventos add constraint sellos_eventos_tipo_check
-  check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos'));
+  check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion'));
 alter table sellos_eventos add column if not exists cantidad integer;
 alter table sellos_eventos add column if not exists monto integer;
 alter table sellos_eventos add column if not exists factura text;
 alter table sellos_eventos add column if not exists premio text;
 alter table sellos_eventos add column if not exists parada text; -- ruta: el puesto que puso la estampa
+-- Anulaciones (devoluciones o errores): la compra queda marcada (anulado_en, anulado_por, motivo) y
+-- se agrega un evento 'anulacion' que resta, con evento_anulado = la compra. lote: compras importadas
+-- de un archivo (ver importaciones).
+alter table sellos_eventos add column if not exists anulado_en timestamptz;
+alter table sellos_eventos add column if not exists anulado_por uuid references staff(id) on delete set null;
+alter table sellos_eventos add column if not exists motivo text;
+alter table sellos_eventos add column if not exists evento_anulado uuid references sellos_eventos(id) on delete set null;
+alter table sellos_eventos add column if not exists lote uuid;
 
 -- clientes.ultima_actividad en bases creadas antes: se toma del historial, o de
 -- la inscripción si nunca volvió.
@@ -381,6 +397,22 @@ create table if not exists promos_eventos (
 );
 create index if not exists idx_promos_eventos_negocio on promos_eventos(negocio_id, creado_en);
 
+-- Archivos importados (compras o clientes): quién, cuándo y qué pasó con cada fila.
+create table if not exists importaciones (
+  id uuid primary key default gen_random_uuid(),
+  negocio_id uuid not null references negocios(id) on delete cascade,
+  tipo text not null check (tipo in ('compras', 'clientes')),
+  archivo text,
+  filas integer not null default 0,
+  aplicadas integer not null default 0,
+  con_error integer not null default 0,
+  puntos bigint not null default 0,
+  detalle jsonb not null default '[]',   -- errores: [{fila, error}] (los primeros 500)
+  hecho_por text,                        -- "Nanotap" o el usuario del administrador
+  creado_en timestamptz not null default now()
+);
+create index if not exists idx_importaciones_negocio on importaciones(negocio_id, creado_en);
+
 create index if not exists idx_clientes_negocio on clientes(negocio_id);
 create index if not exists idx_sellos_eventos_cliente on sellos_eventos(cliente_id);
 create index if not exists idx_apple_devices_serial on apple_device_registrations(serial_number);
@@ -404,7 +436,7 @@ select n.id, n.nombre, n.slug, n.logo_url, n.color_primario, n.color_secundario,
        n.puntos_tope_compra, n.puntos_espera_minutos, n.cashback_porcentaje, n.cashback_minimo, n.cashback_texto_franja,
        n.sorpresas_activas, n.sorpresas_probabilidad, n.sorpresas_premios, n.sorpresas_tope_mes,
        n.sorpresa_estampa_url, n.prueba_hasta, n.festivo, n.festivo_inicio, n.festivo_fin, n.festivo_colores,
-       n.festivos_marca, n.notificaciones_activas, n.ruta_paradas, n.promos_activas
+       n.festivos_marca, n.notificaciones_activas, n.ruta_paradas, n.promos_activas, n.clientes_empresa
 from negocios n;
 
 -- =========================================================
@@ -782,7 +814,7 @@ set search_path = public
 as $$
   select coalesce(sum(cantidad), 0)::integer
     from sellos_eventos
-   where cliente_id = p_cliente_id and tipo = 'puntos' and creado_en >= p_desde and creado_en < p_hasta;
+   where cliente_id = p_cliente_id and tipo = 'puntos' and anulado_en is null and creado_en >= p_desde and creado_en < p_hasta;
 $$;
 
 -- =========================================================
@@ -833,7 +865,7 @@ set search_path = public
 as $$
   select coalesce(sum(monto), 0)::bigint
     from sellos_eventos
-   where cliente_id = p_cliente_id and tipo = 'puntos' and creado_en >= p_desde and creado_en < p_hasta;
+   where cliente_id = p_cliente_id and tipo = 'puntos' and anulado_en is null and creado_en >= p_desde and creado_en < p_hasta;
 $$;
 
 -- =========================================================
@@ -935,10 +967,10 @@ with
   cli as (select * from clientes where negocio_id = p_negocio_id),
   meta as (select sellos_para_premio as n from negocios where id = p_negocio_id),
   -- Con puntos, cada compra cuenta como visita ('sello') y cada canje como canje.
-  ev as (select e.id, e.cliente_id, e.staff_id, e.creado_en,
+  ev as (select e.id, e.cliente_id, e.staff_id, e.creado_en, e.monto,
                 case e.tipo when 'puntos' then 'sello' when 'canje_puntos' then 'canje' else e.tipo end as tipo
            from sellos_eventos e join cli c on c.id = e.cliente_id
-          where e.tipo <> 'reinicio'),
+          where e.tipo not in ('reinicio', 'anulacion') and e.anulado_en is null),
   ev_p as (select * from ev where creado_en >= p_desde and creado_en < p_hasta),
   ev_a as (select * from ev where creado_en >= p_desde - (p_hasta - p_desde) and creado_en < p_desde),
   activos as (
@@ -1001,9 +1033,11 @@ select json_build_object(
   ),
   'staff', (
     select coalesce(json_agg(json_build_object(
-             'nombre', coalesce(st.nombre, st.usuario), 'usuario', st.usuario, 'sellos', x.sellos, 'canjes', x.canjes
+             'nombre', coalesce(st.nombre, st.usuario), 'usuario', st.usuario, 'sellos', x.sellos, 'canjes', x.canjes,
+             'monto', x.monto
            ) order by x.sellos desc, x.canjes desc), '[]'::json)
-      from (select staff_id, count(*) filter (where tipo = 'sello') sellos, count(*) filter (where tipo = 'canje') canjes
+      from (select staff_id, count(*) filter (where tipo = 'sello') sellos, count(*) filter (where tipo = 'canje') canjes,
+                   coalesce(sum(monto) filter (where tipo = 'sello'), 0) monto
               from ev_p where staff_id is not null group by staff_id) x
       join staff st on st.id = x.staff_id
   ),
@@ -1048,6 +1082,7 @@ select json_build_object(
                                      else count(*) filter (where e.tipo = 'canje') end as valor
                            from sellos_eventos e join cli c2 on c2.id = e.cliente_id
                           where e.creado_en >= p_temporada_desde and e.creado_en < p_temporada_hasta
+                            and e.anulado_en is null
                           group by e.cliente_id) t on t.cliente_id = cli.id
              group by 1) x
   ) end
@@ -1064,7 +1099,7 @@ with
   ev as (select e.id, e.cliente_id, e.staff_id, e.creado_en, c.negocio_id,
                 case e.tipo when 'puntos' then 'sello' when 'canje_puntos' then 'canje' else e.tipo end as tipo
            from sellos_eventos e join clientes c on c.id = e.cliente_id
-          where e.tipo <> 'reinicio'),
+          where e.tipo not in ('reinicio', 'anulacion') and e.anulado_en is null),
   ev_p as (select * from ev where creado_en >= p_desde and creado_en < p_hasta),
   ev_a as (select * from ev where creado_en >= p_desde - (p_hasta - p_desde) and creado_en < p_desde)
 select json_build_object(
@@ -1242,6 +1277,156 @@ as $$
 $$;
 
 -- =========================================================
+-- ANULAR UNA COMPRA (devolución o error al digitar)
+-- Resta los puntos (o el saldo de cashback) que dio la compra, la marca como anulada
+-- con el motivo y quién lo hizo, y libera la factura para registrarla de nuevo bien.
+-- Si el cliente ya usó esos puntos no se puede: quedaría con saldo negativo.
+-- =========================================================
+create or replace function anular_compra(p_evento_id uuid, p_negocio_id uuid, p_staff_id uuid, p_motivo text)
+returns json
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_ev sellos_eventos%rowtype;
+  v_negocio_id uuid;
+  v_saldo integer;
+  v_motivo text := nullif(trim(coalesce(p_motivo, '')), '');
+begin
+  if v_motivo is null then raise exception 'motivo_requerido'; end if;
+  select * into v_ev from sellos_eventos where id = p_evento_id;
+  if not found then raise exception 'compra_no_encontrada'; end if;
+  select negocio_id, puntos into v_negocio_id, v_saldo from clientes where id = v_ev.cliente_id for update;
+  if v_negocio_id <> p_negocio_id then raise exception 'compra_no_encontrada'; end if;
+  if v_ev.tipo <> 'puntos' then raise exception 'compra_no_encontrada'; end if;
+  -- Se vuelve a leer con el cliente bloqueado: dos anulaciones a la vez no restan dos veces.
+  select * into v_ev from sellos_eventos where id = p_evento_id;
+  if v_ev.anulado_en is not null then raise exception 'compra_ya_anulada'; end if;
+  if v_saldo < v_ev.cantidad then raise exception 'puntos_ya_usados'; end if;
+
+  update clientes set puntos = puntos - v_ev.cantidad where id = v_ev.cliente_id returning puntos into v_saldo;
+  update sellos_eventos set anulado_en = now(), anulado_por = p_staff_id, motivo = v_motivo where id = v_ev.id;
+  insert into sellos_eventos (cliente_id, staff_id, tipo, cantidad, monto, factura, motivo, evento_anulado)
+  values (v_ev.cliente_id, p_staff_id, 'anulacion', -v_ev.cantidad, v_ev.monto, v_ev.factura, v_motivo, v_ev.id);
+  if v_ev.factura is not null then
+    delete from facturas_puntos where negocio_id = p_negocio_id and factura = v_ev.factura;
+  end if;
+  update wallet_passes set ultima_actualizacion = now() where cliente_id = v_ev.cliente_id;
+
+  return json_build_object('puntos_actuales', v_saldo, 'puntos_restados', v_ev.cantidad, 'monto', v_ev.monto, 'factura', v_ev.factura);
+end;
+$$;
+
+-- =========================================================
+-- IMPORTAR COMPRAS (archivo del sistema de facturación)
+-- p_filas: [{fila, cliente_id, monto, factura}], ya validadas por el backend. Cada fila
+-- suma como sumar_puntos, pero sin tope ni espera (es un lote) y con factura obligatoria,
+-- que no se repite: volver a subir el mismo archivo no suma dos veces. Una fila con error
+-- no detiene las demás; devuelve el resultado de cada una.
+-- =========================================================
+create or replace function importar_compras(p_negocio_id uuid, p_filas jsonb, p_lote uuid)
+returns json
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_n negocios%rowtype;
+  r record;
+  v_negocio_id uuid;
+  v_puntos integer;
+  v_factura text;
+  v_resultados jsonb := '[]'::jsonb;
+  v_aplicadas integer := 0;
+  v_total_puntos bigint := 0;
+begin
+  select * into v_n from negocios where id = p_negocio_id;
+  if not found or not v_n.activo then raise exception 'negocio_inactivo'; end if;
+  if v_n.tipo_programa not in ('puntos', 'cashback') then raise exception 'programa_de_estampas'; end if;
+
+  for r in select * from jsonb_to_recordset(p_filas) as x(fila integer, cliente_id uuid, monto integer, factura text) loop
+    begin
+      v_factura := nullif(upper(regexp_replace(coalesce(r.factura, ''), '\s', '', 'g')), '');
+      if v_factura is null then raise exception 'factura_requerida'; end if;
+      if r.monto is null or r.monto <= 0 or r.monto > 100000000 then raise exception 'monto_invalido'; end if;
+      select negocio_id into v_negocio_id from clientes where id = r.cliente_id for update;
+      if not found or v_negocio_id <> p_negocio_id then raise exception 'cliente_no_encontrado'; end if;
+      if v_n.tipo_programa = 'cashback' then
+        v_puntos := floor(r.monto * v_n.cashback_porcentaje / 100)::integer;
+        if v_puntos < 1 then raise exception 'monto_sin_cashback'; end if;
+      else
+        v_puntos := r.monto / v_n.colones_por_punto;
+        if v_puntos < 1 then raise exception 'monto_insuficiente'; end if;
+      end if;
+      begin
+        insert into facturas_puntos (negocio_id, factura, cliente_id) values (p_negocio_id, v_factura, r.cliente_id);
+      exception when unique_violation then
+        raise exception 'factura_repetida';
+      end;
+      update clientes set puntos = puntos + v_puntos, ultima_actividad = now() where id = r.cliente_id;
+      insert into sellos_eventos (cliente_id, tipo, cantidad, monto, factura, lote)
+      values (r.cliente_id, 'puntos', v_puntos, r.monto, v_factura, p_lote);
+      update wallet_passes set ultima_actualizacion = now() where cliente_id = r.cliente_id;
+      -- Las tarjetas se actualizan con el worker (con reintentos), no todas a la vez.
+      insert into wallet_sync_pendientes (cliente_id, plataforma)
+      select cliente_id, plataforma from wallet_passes where cliente_id = r.cliente_id
+      on conflict (cliente_id, plataforma) do update set proximo_intento = now(), intentos = 0;
+      v_aplicadas := v_aplicadas + 1;
+      v_total_puntos := v_total_puntos + v_puntos;
+      v_resultados := v_resultados || jsonb_build_object('fila', r.fila, 'ok', true, 'puntos', v_puntos);
+    exception when others then
+      v_resultados := v_resultados || jsonb_build_object('fila', r.fila, 'ok', false, 'error', sqlerrm);
+    end;
+  end loop;
+
+  return json_build_object('aplicadas', v_aplicadas, 'puntos', v_total_puntos, 'resultados', v_resultados);
+end;
+$$;
+
+-- =========================================================
+-- IMPORTAR CLIENTES (lista de la empresa)
+-- p_filas: [{fila, nombre, primer_apellido, segundo_apellido, telefono, correo, identificacion,
+-- nombre_comercial, codigo_qr}], ya validadas. Si el teléfono ya existe en el negocio no se
+-- duplica: solo se completan los datos que le faltaban. Los importados no han aceptado los
+-- términos (acepto_terminos = false) hasta que llenan el formulario para sacar su tarjeta.
+-- =========================================================
+create or replace function importar_clientes(p_negocio_id uuid, p_filas jsonb)
+returns json
+language plpgsql
+set search_path = public
+as $$
+declare
+  r record;
+  v_nuevo boolean;
+  v_resultados jsonb := '[]'::jsonb;
+  v_creados integer := 0;
+  v_actualizados integer := 0;
+begin
+  if not exists (select 1 from negocios where id = p_negocio_id and activo) then raise exception 'negocio_inactivo'; end if;
+  for r in select * from jsonb_to_recordset(p_filas) as x(
+             fila integer, nombre text, primer_apellido text, segundo_apellido text, telefono text, correo text,
+             identificacion text, nombre_comercial text, codigo_qr text) loop
+    begin
+      insert into clientes (negocio_id, nombre, primer_apellido, segundo_apellido, telefono, correo, identificacion,
+                            nombre_comercial, codigo_qr, acepto_terminos, importado_en)
+      values (p_negocio_id, r.nombre, r.primer_apellido, r.segundo_apellido, r.telefono, r.correo, r.identificacion,
+              r.nombre_comercial, r.codigo_qr, false, now())
+      on conflict (negocio_id, telefono) do update
+        set correo = coalesce(clientes.correo, excluded.correo),
+            identificacion = coalesce(clientes.identificacion, excluded.identificacion),
+            nombre_comercial = coalesce(clientes.nombre_comercial, excluded.nombre_comercial),
+            primer_apellido = coalesce(clientes.primer_apellido, excluded.primer_apellido)
+      returning (xmax = 0) into v_nuevo;
+      if v_nuevo then v_creados := v_creados + 1; else v_actualizados := v_actualizados + 1; end if;
+      v_resultados := v_resultados || jsonb_build_object('fila', r.fila, 'ok', true, 'nuevo', v_nuevo);
+    exception when others then
+      v_resultados := v_resultados || jsonb_build_object('fila', r.fila, 'ok', false, 'error', sqlerrm);
+    end;
+  end loop;
+  return json_build_object('creados', v_creados, 'actualizados', v_actualizados, 'resultados', v_resultados);
+end;
+$$;
+
+-- =========================================================
 -- SEGURIDAD
 -- RLS sin políticas = la anon/authenticated key de Supabase no puede leer ni
 -- escribir nada. El backend usa la service_role, que ignora RLS.
@@ -1260,11 +1445,15 @@ alter table notificaciones enable row level security;
 alter table promos enable row level security;
 alter table vendedores enable row level security;
 alter table promos_eventos enable row level security;
+alter table importaciones enable row level security;
 
 -- Las funciones no deben poder llamarse vía /rpc con la anon key.
 revoke execute on function crear_notificacion(uuid, uuid, text, text, timestamptz, integer) from public;
 revoke execute on function tomar_notificaciones_pendientes(integer) from public;
 revoke execute on function analisis_promos(uuid, timestamptz, timestamptz) from public;
+revoke execute on function anular_compra(uuid, uuid, uuid, text) from public;
+revoke execute on function importar_compras(uuid, jsonb, uuid) from public;
+revoke execute on function importar_clientes(uuid, jsonb) from public;
 revoke execute on function sumar_sello(uuid, uuid, uuid) from public;
 revoke execute on function sumar_parada(uuid, uuid, uuid) from public;
 revoke execute on function resumen_ruta(uuid) from public;
@@ -1300,6 +1489,9 @@ begin
     revoke execute on function crear_notificacion(uuid, uuid, text, text, timestamptz, integer) from anon, authenticated;
     revoke execute on function tomar_notificaciones_pendientes(integer) from anon, authenticated;
     revoke execute on function analisis_promos(uuid, timestamptz, timestamptz) from anon, authenticated;
+    revoke execute on function anular_compra(uuid, uuid, uuid, text) from anon, authenticated;
+    revoke execute on function importar_compras(uuid, jsonb, uuid) from anon, authenticated;
+    revoke execute on function importar_clientes(uuid, jsonb) from anon, authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function sumar_sello(uuid, uuid, uuid) to service_role;
@@ -1319,6 +1511,9 @@ begin
     grant execute on function crear_notificacion(uuid, uuid, text, text, timestamptz, integer) to service_role;
     grant execute on function tomar_notificaciones_pendientes(integer) to service_role;
     grant execute on function analisis_promos(uuid, timestamptz, timestamptz) to service_role;
+    grant execute on function anular_compra(uuid, uuid, uuid, text) to service_role;
+    grant execute on function importar_compras(uuid, jsonb, uuid) to service_role;
+    grant execute on function importar_clientes(uuid, jsonb) to service_role;
   end if;
 end;
 $$;

@@ -13,6 +13,7 @@
     <div class="fila" style="gap:0.5rem">
       <a class="boton chico" id="ir-mensajes" href="/staff/mensajes" hidden>Mensajes</a>
       <a class="boton chico" id="ir-promos" href="/staff/promociones" hidden>Promociones</a>
+      <a class="boton chico" id="ir-importar" href="/staff/importar" hidden>Importar</a>
       <a class="boton chico" id="ir-analisis" href="/staff/analisis" hidden>Análisis</a>
       <button class="boton chico" id="salir" type="button">Salir</button>
     </div>
@@ -41,6 +42,7 @@
     <section id="seccion-cliente" class="tarjeta centro" hidden>
       <p class="suave codigo" id="cliente-codigo"></p>
       <h2 id="cliente-nombre"></h2>
+      <p class="suave" id="cliente-comercial" hidden></p>
       <p class="nivel-cliente" id="nivel" hidden></p>
       <p class="contador" id="contador"></p>
       <div id="sellos"></div>
@@ -81,6 +83,11 @@
             <button class="boton exito" id="usar-saldo" type="submit">Usar saldo</button>
           </div>
         </form>
+        <!-- Últimas compras (el administrador puede anular una por devolución o error) -->
+        <div id="bloque-compras" hidden>
+          <h3 style="margin:1.25rem 0 0.5rem">Últimas compras</h3>
+          <div id="compras" class="compras"></div>
+        </div>
       </div>
 
       <div class="botones">

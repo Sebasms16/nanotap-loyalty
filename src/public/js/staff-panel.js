@@ -121,8 +121,57 @@
     $('#canjeados').textContent = `Premios canjeados: ${cliente.premios_canjeados}`;
     pintarNivel();
     calcularVistaPuntos();
+    cargarCompras();
     $('#catalogo').replaceChildren(...(p.premios.length ? p.premios.map(filaPremio)
       : [el('p', { class: 'suave' }, 'El negocio todavía no tiene premios en el catálogo.')]));
+  }
+
+  // --- Últimas compras (puntos y cashback) ----------------------------------------
+  // El administrador puede anular una (devolución o error al digitar): pide el motivo y
+  // confirma; se restan los puntos o el saldo y la factura queda libre para registrarla bien.
+  const fechaCompra = (iso) => new Date(iso).toLocaleString('es-CR', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  async function cargarCompras() {
+    const id = cliente.id;
+    $('#bloque-compras').hidden = true;
+    let r;
+    try {
+      r = await llamar(`/api/clientes/${id}/compras`);
+    } catch {
+      return; // no es crítico: el resto del panel sigue funcionando
+    }
+    if (!cliente || cliente.id !== id || !r.compras.length) return;
+    const ganado = (c) => (cliente.cashback ? colones(c.cantidad) : `${numero(c.cantidad)} pts`);
+    $('#compras').replaceChildren(...r.compras.map((c) => {
+      const fila = el('div', { class: `compra${c.anulada ? ' anulada' : ''}` },
+        el('span', {}, el('strong', {}, colones(c.monto)), ' · +', ganado(c), el('br'),
+          el('small', { class: 'suave' }, [fechaCompra(c.creado_en), c.factura && `Fact. ${c.factura}`, c.registro].filter(Boolean).join(' · ')),
+          c.anulada ? [el('br'), el('small', { class: 'anulada-motivo' }, `Anulada: ${c.motivo || ''}`)] : null));
+      if (r.puede_anular && !c.anulada) {
+        const boton = el('button', { class: 'boton chico secundario', type: 'button' }, 'Anular');
+        boton.addEventListener('click', () => {
+          const motivo = el('input', { type: 'text', maxlength: 200, placeholder: 'Motivo (ej. devolución)', 'aria-label': 'Motivo de la anulación' });
+          const confirmar = el('button', { class: 'boton chico peligro', type: 'button' }, 'Anular compra');
+          confirmar.addEventListener('click', async () => {
+            if (!motivo.value.trim()) return toast('Escriba el motivo de la anulación.', 'error');
+            confirmar.disabled = true;
+            try {
+              const a = await llamar(`/api/clientes/${id}/compras/${c.id}/anular`, { metodo: 'POST', cuerpo: { motivo: motivo.value.trim() } });
+              toast(`Compra anulada: -${cliente.cashback ? colones(a.puntos_restados) : `${numero(a.puntos_restados)} puntos`}`, 'exito');
+              actualizar(a);
+            } catch (e) {
+              toast(e.message, 'error');
+              confirmar.disabled = false;
+            }
+          });
+          fila.append(el('div', { class: 'anular-form' }, motivo, confirmar));
+          boton.remove();
+          motivo.focus();
+        });
+        fila.append(boton);
+      }
+      return fila;
+    }));
+    $('#bloque-compras').hidden = false;
   }
 
   // --- Programa de cashback ----------------------------------------------------
@@ -141,6 +190,7 @@
     pintarNivel();
     calcularVistaPuntos();
     reiniciarUsoSaldo();
+    cargarCompras();
     $('#monto-saldo').disabled = !c.puede_usar;
     $('#usar-todo').disabled = !c.puede_usar;
     $('#vista-saldo').textContent = c.puede_usar
@@ -356,7 +406,12 @@
     $('#seccion-escaner').hidden = true;
     $('#seccion-cliente').hidden = false;
     $('#cliente-codigo').textContent = cliente.codigo_qr;
+    $('#bloque-compras').hidden = true;
     $('#cliente-nombre').textContent = cliente.nombre;
+    // Clientes que son negocios: el nombre comercial (y su cédula) debajo del nombre.
+    const comercial = [cliente.nombre_comercial, cliente.identificacion && `Céd. ${cliente.identificacion}`].filter(Boolean).join(' · ');
+    $('#cliente-comercial').textContent = comercial;
+    $('#cliente-comercial').hidden = !comercial;
     $('#codigo').value = '';
     pintarSellos();
     window.scrollTo({ top: 0 });
@@ -479,6 +534,7 @@
       // y los mensajes a clientes, si Nanotap los activó para el negocio
       $('#ir-mensajes').hidden = rol !== 'administrador' || !negocio.notificaciones_activas;
       $('#ir-promos').hidden = rol !== 'administrador' || !negocio.promos_activas;
+      $('#ir-importar').hidden = rol !== 'administrador' || !['puntos', 'cashback'].includes(negocio.tipo_programa);
       if (negocio.tipo_programa === 'puntos') {
         document.title = `Staff · ${negocio.nombre} · Puntos`;
         $('#exportar-eventos').textContent = 'Historial de puntos';

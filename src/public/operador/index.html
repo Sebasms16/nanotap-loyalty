@@ -377,6 +377,13 @@
             </fieldset>
 
             <fieldset class="campo">
+              <legend>Clientes que son negocios</legend>
+              <label class="casilla"><input id="n-empresa" type="checkbox"> El formulario pide el nombre del negocio y la cédula
+                jurídica (ej. una distribuidora cuyos clientes son pulperías, bares o minisúperes)</label>
+              <p class="ayuda">El nombre comercial se ve en el panel del staff, en las búsquedas y en la exportación.</p>
+            </fieldset>
+
+            <fieldset class="campo">
               <legend>Mensajes a los clientes <span class="opcional">(extra: ₡4 000, pago único)</span></legend>
               <label class="casilla"><input id="n-notificaciones" type="checkbox"> Permitir que el negocio envíe notificaciones a sus
                 clientes (hasta 4 al mes, una por día)</label>
@@ -508,6 +515,14 @@
           <div id="analisis-negocio" class="contenido-desplegable"></div>
         </details>
 
+        <!-- Puntos o cashback: importar compras del sistema de facturación y clientes -->
+        <details class="tarjeta desplegable" id="importar-detalle" hidden>
+          <summary><h3>Importar compras y clientes</h3></summary>
+          <p class="suave">Desde un archivo CSV (Excel → Guardar como → CSV). Primero se revisa y después se aplica. Lo mismo puede
+            hacer el administrador del negocio desde su panel, en «Importar».</p>
+          <div id="importar-negocio" class="contenido-desplegable"></div>
+        </details>
+
         <!-- Promociones con pedido por WhatsApp (módulo aparte de la tarjeta; ej. tarjetas NFC) -->
         <details class="tarjeta desplegable" id="promos-detalle">
           <summary><h3>Promociones con pedido por WhatsApp</h3></summary>
@@ -595,6 +610,7 @@
   <script src="/js/comun.js"></script>
   <script src="/js/analisis.js"></script>
   <script src="/js/promos-admin.js"></script>
+  <script src="/js/importar-admin.js"></script>
   <script src="/js/operador.js"></script>
 </body>
 </html>

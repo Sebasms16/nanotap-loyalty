@@ -222,10 +222,16 @@
       d.cumpleanos.length
         ? tablaClientes(['Cliente', 'Día', 'Teléfono'], d.cumpleanos.map((c) => [c.nombre, String(c.dia), contacto(c.telefono)]))
         : vacio('Nadie cumple años este mes.')));
-    fila.push(tarjeta('Su equipo', 'Sellos y canjes que registró cada colaborador en este período.',
-      d.staff.length
-        ? barras(d.staff.map((s) => ({ etiqueta: s.nombre, valor: s.sellos, nota: s.canjes ? `· ${s.canjes} canjes` : '' })), ['sello', 'sellos'])
-        : vacio('Todavía no hay sellos en este período.')));
+    // Con puntos o cashback, cada "sello" es una compra: se muestra también cuánto vendió cada uno.
+    const conCompras = ['puntos', 'cashback'].includes(d.negocio.tipo_programa);
+    fila.push(tarjeta('Su equipo', conCompras ? 'Compras que registró cada colaborador (o vendedor) en este período y su monto.'
+      : 'Sellos y canjes que registró cada colaborador en este período.',
+    d.staff.length
+      ? barras(d.staff.map((s) => ({
+        etiqueta: s.nombre, valor: s.sellos,
+        nota: conCompras ? `· ₡${numero.format(s.monto || 0)}${s.canjes ? ` · ${s.canjes} canjes` : ''}` : s.canjes ? `· ${s.canjes} canjes` : '',
+      })), conCompras ? ['compra', 'compras'] : ['sello', 'sellos'])
+      : vacio(conCompras ? 'Todavía no hay compras en este período.' : 'Todavía no hay sellos en este período.')));
     partes.push(dosColumnas(...fila));
 
     if (r.sin_volver) {

@@ -51,7 +51,7 @@ router.get('/clientes', requiereOperador, async (req, res) => {
   const q = String(req.query.q || '').trim().replace(/[,()%*\\]/g, ' ').trim();
   if (q.length < 3) throw new HttpError(400, 'Escriba al menos 3 caracteres para buscar.');
   const telefono = v.normalizarTelefono(q);
-  const filtros = [`correo.ilike.%${q}%`, `nombre.ilike.%${q}%`, `primer_apellido.ilike.%${q}%`];
+  const filtros = [`correo.ilike.%${q}%`, `nombre.ilike.%${q}%`, `primer_apellido.ilike.%${q}%`, `nombre_comercial.ilike.%${q}%`, `identificacion.ilike.%${q}%`];
   if (telefono.length >= 4) filtros.push(`telefono.like.%${telefono}%`);
   const { data, error } = await supabase
     .from('clientes')

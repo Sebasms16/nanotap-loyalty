@@ -38,6 +38,11 @@ const ERRORES_SQL = {
   parada_no_encontrada: [409, 'El emprendimiento de este usuario ya no está en la ruta.'],
   parada_ya_visitada: [409, 'Esta persona ya tiene la estampa de este emprendimiento.'],
   ruta_ya_canjeada: [409, 'Esta persona ya retiró el premio de la ruta.'],
+  // Anular compras
+  motivo_requerido: [400, 'Escriba el motivo de la anulación (ej. devolución o error al digitar).'],
+  compra_no_encontrada: [404, 'No se encontró esa compra.'],
+  compra_ya_anulada: [409, 'Esa compra ya estaba anulada.'],
+  puntos_ya_usados: [409, 'El cliente ya usó parte de los puntos de esa compra: no se puede anular sin dejarlo en negativo.'],
 };
 
 // parametros: lo que identifica sobre qué se actúa (por defecto, el cliente).
@@ -60,6 +65,7 @@ async function ejecutar(funcion, tipo, clienteId, staff, extra = {}, parametros 
   }
 
   log.info(`${tipo} registrado`, {
+    ...(data.puntos_restados ? { puntos_restados: data.puntos_restados } : {}),
     ...contexto,
     ...(data.puntos_actuales !== undefined ? { puntos_actuales: data.puntos_actuales } : { sellos_actuales: data.sellos_actuales }),
   });
@@ -68,7 +74,14 @@ async function ejecutar(funcion, tipo, clienteId, staff, extra = {}, parametros 
   return data;
 }
 
+// El mensaje en español de un error de las funciones SQL (ej. en la importación de compras).
+function mensajeDeError(texto) {
+  const conocido = Object.keys(ERRORES_SQL).find((clave) => String(texto).includes(clave));
+  return conocido ? ERRORES_SQL[conocido][1] : 'No se pudo registrar esta compra.';
+}
+
 module.exports = {
+  mensajeDeError,
   sumarSello: (clienteId, staff) => ejecutar('sumar_sello', 'sello', clienteId, staff),
   // Ruta: el puesto sale del usuario (staff.parada_id); lo revisa la función SQL.
   sumarParada: (clienteId, staff) => ejecutar('sumar_parada', 'parada', clienteId, staff),
@@ -80,6 +93,10 @@ module.exports = {
   usarCashback: (clienteId, staff, monto) => ejecutar('usar_cashback', 'usar_cashback', clienteId, staff, { p_monto: monto }),
   canjearPuntos: (clienteId, staff, premioId) => ejecutar('canjear_puntos', 'canje_puntos', clienteId, staff, {
     p_premio_id: premioId,
+  }),
+  // Devolución o error: resta lo que dio la compra y libera la factura (solo el administrador; lo revisa la ruta).
+  anularCompra: (clienteId, staff, eventoId, motivo) => ejecutar('anular_compra', 'anular_compra', clienteId, staff, { p_motivo: motivo }, {
+    p_evento_id: eventoId,
   }),
   entregarSorpresa: (clienteId, staff, sorpresaId) => ejecutar('entregar_sorpresa', 'entregar_sorpresa', clienteId, staff, {}, {
     p_sorpresa_id: sorpresaId,

@@ -16,7 +16,7 @@ const { HttpError, errorDb } = require('../utils/errores');
 const CAMPOS_PUBLICOS_NEGOCIO = 'id, nombre, slug, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, reglas, activo, '
   + 'niveles_activos, niveles, temporada_meses, temporada_inicio, inactividad_meses, '
   + 'tipo_programa, colones_por_punto, premios_puntos, puntos_factura_obligatoria, cashback_porcentaje, cashback_minimo, '
-  + 'sorpresas_activas, sorpresas_premios, ruta_paradas';
+  + 'sorpresas_activas, sorpresas_premios, ruta_paradas, clientes_empresa';
 
 async function negocioActivoPorSlug(slug) {
   const { data, error } = await supabase
@@ -34,6 +34,7 @@ function negocioPublico(n) {
     // Con niveles, quien se inscribe empieza en Bronce: ve el premio de ese nivel.
     descripcion_premio: niveles.activos(n) ? niveles.configuracion(n)[0].premio : n.descripcion_premio,
     niveles_activos: niveles.activos(n),
+    clientes_empresa: Boolean(n.clientes_empresa), // el formulario pide nombre comercial y cédula jurídica
     reglas: reglasDelNegocio(n),
     tipo_programa: n.tipo_programa || 'estampas',
     puntos: puntos.paraMostrar(n, 0), // regla y catálogo; null si no usa puntos
@@ -134,13 +135,34 @@ async function tarjetaParaCliente(cliente, negocio, existente) {
 // muestra su tarjeta para volver a agregarla. Con el teléfono solo no basta, porque
 // cualquiera que sepa el número podría verla y usarla.
 // ---------------------------------------------------------------------------
-function tarjetaExistente(cliente, correoEscrito, negocio) {
+// Los clientes importados de un archivo pueden no tener correo: se reconocen por la identificación
+// (cédula) y se les guarda el correo. Al llenar el formulario aceptan los términos.
+const mismaIdentificacion = (a, b) => Boolean(a && b) && String(a).replace(/[^0-9a-z]/gi, '').toUpperCase() === String(b).replace(/[^0-9a-z]/gi, '').toUpperCase();
+
+async function tarjetaExistente(cliente, datos, negocio) {
+  const correoEscrito = datos.correo;
   const contexto = { negocio_id: negocio.id, cliente_id: cliente.id, operacion: 'inscripcion' };
+  if (!cliente.correo && cliente.importado_en) {
+    if (!mismaIdentificacion(cliente.identificacion, datos.identificacion)) {
+      log.info('cliente importado sin correo; la identificación no coincide', contexto);
+      throw new HttpError(409, `Este teléfono ya está registrado. Escriba su número de identificación (cédula) tal como lo tiene ${negocio.nombre}, o pídale ayuda a su vendedor.`);
+    }
+    const { data, error } = await supabase.from('clientes')
+      .update({ correo: correoEscrito, acepto_terminos: true, acepto_terminos_en: new Date().toISOString() })
+      .eq('id', cliente.id).select().single();
+    if (error) throw errorDb(error, 'completar cliente importado');
+    log.info('cliente importado completó su inscripción', contexto);
+    return tarjetaParaCliente(data, negocio, true);
+  }
   if (String(cliente.correo || '').toLowerCase() !== correoEscrito) {
     log.info('teléfono ya inscrito con otro correo; no se muestra la tarjeta', contexto);
     throw new HttpError(409, `Este teléfono ya tiene una tarjeta, pero con otro correo. Escriba el correo con que se inscribió o pídale ayuda al personal de ${negocio.nombre}.`);
   }
   log.info('teléfono ya inscrito; se muestra su tarjeta otra vez', contexto);
+  if (!cliente.acepto_terminos) {
+    // Importado con correo: al llenar el formulario acepta los términos.
+    await supabase.from('clientes').update({ acepto_terminos: true, acepto_terminos_en: new Date().toISOString() }).eq('id', cliente.id);
+  }
   return tarjetaParaCliente(cliente, negocio, true);
 }
 
@@ -181,6 +203,7 @@ async function inscribir(negocio, cuerpo) {
     correo: v.correo(cuerpo.correo),
     fecha_nacimiento: v.fecha(cuerpo.fecha_nacimiento, 'fecha de nacimiento'),
     identificacion: v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
+    nombre_comercial: negocio.clientes_empresa ? v.texto(cuerpo.nombre_comercial, 'nombre del negocio', { max: 80 }) : null,
     acepto_terminos: true,
     acepto_terminos_en: new Date().toISOString(),
   };
@@ -195,7 +218,7 @@ async function inscribir(negocio, cuerpo) {
 
   const previo = await buscarExistente();
   if (previo) {
-    return tarjetaExistente(previo, datos.correo, negocio);
+    return tarjetaExistente(previo, datos, negocio);
   }
 
   for (let intento = 0; intento < 3; intento++) {
@@ -209,7 +232,7 @@ async function inscribir(negocio, cuerpo) {
     // Violación de unicidad: o chocó el código QR (reintentar) o el mismo
     // teléfono se inscribió en paralelo (devolver ese cliente).
     const carrera = await buscarExistente();
-    if (carrera) return tarjetaExistente(carrera, datos.correo, negocio);
+    if (carrera) return tarjetaExistente(carrera, datos, negocio);
   }
   throw new Error('no se pudo generar un código QR único');
 }

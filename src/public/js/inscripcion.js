@@ -28,6 +28,10 @@
       $('#logo').alt = negocio.nombre;
       $('#logo').hidden = false;
     }
+    if (negocio.clientes_empresa) {
+      $('#campo-comercial').hidden = false;
+      $('#etiqueta-identificacion').textContent = 'Cédula jurídica o física';
+    }
     if (negocio.reglas?.length) {
       $('#lista-reglas').replaceChildren(...negocio.reglas.map((regla) => el('li', {}, regla)));
       $('#reglas').hidden = false;
@@ -114,6 +118,7 @@
           correo: campo('correo'),
           fecha_nacimiento: campo('fecha_nacimiento'),
           identificacion: campo('identificacion'),
+          nombre_comercial: campo('nombre_comercial'),
           acepto_terminos: true,
         },
       });

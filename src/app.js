@@ -70,6 +70,7 @@ app.use('/api/clientes', require('./routes/clientes.routes'));
 app.use('/api/staff', require('./routes/staff.routes'));
 app.use('/api/operador', require('./routes/operador.routes'));
 app.use('/api/promos', require('./routes/promos.routes'));
+app.use('/api/puntos', require('./routes/puntos.routes'));
 app.use('/api/wallet/apple', require('./routes/wallet.apple.routes'));
 app.use('/api/wallet/google', require('./routes/wallet.google.routes'));
 app.use('/img', require('./routes/imagenes.routes'));

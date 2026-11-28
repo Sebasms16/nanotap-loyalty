@@ -211,6 +211,8 @@ function datosNegocio(cuerpo, { parcial }) {
   if (cuerpo.festivo_colores !== undefined) d.festivo_colores = Boolean(cuerpo.festivo_colores);
   // Mensajes a los clientes: si el negocio puede enviar notificaciones masivas desde su panel.
   if (cuerpo.notificaciones_activas !== undefined) d.notificaciones_activas = Boolean(cuerpo.notificaciones_activas);
+  // Clientes que son negocios: el formulario pide nombre comercial y cédula jurídica.
+  if (cuerpo.clientes_empresa !== undefined) d.clientes_empresa = Boolean(cuerpo.clientes_empresa);
   // Prueba gratuita: N días desde hoy (el negocio queda activo y se desactiva solo al vencer).
   // prueba_hasta null = quitar el límite (por ejemplo, porque ya pagó).
   if (cuerpo.prueba_dias !== undefined) {
@@ -496,6 +498,8 @@ async function todasLasFilas(construir) {
 const COLUMNAS_CLIENTES = [
   { titulo: 'nombre', valor: (c) => c.nombre },
   { titulo: 'primer_apellido', valor: (c) => c.primer_apellido },
+  { titulo: 'nombre_comercial', valor: (c) => c.nombre_comercial },
+  { titulo: 'identificacion', valor: (c) => c.identificacion },
   { titulo: 'segundo_apellido', valor: (c) => c.segundo_apellido },
   { titulo: 'telefono', valor: (c) => c.telefono },
   { titulo: 'correo', valor: (c) => c.correo },
@@ -504,6 +508,8 @@ const COLUMNAS_CLIENTES = [
   { titulo: 'puntos', valor: (c) => c.puntos },
   { titulo: 'premios_canjeados', valor: (c) => c.premios_canjeados },
   { titulo: 'fecha_inscripcion', valor: (c) => c.creado_en },
+  { titulo: 'importado', valor: (c) => (c.importado_en ? 'sí' : '') },
+  { titulo: 'acepto_terminos', valor: (c) => (c.acepto_terminos ? 'sí' : 'no') },
 ];
 
 const COLUMNAS_EVENTOS = [
@@ -516,6 +522,9 @@ const COLUMNAS_EVENTOS = [
   { titulo: 'codigo_qr', valor: (e) => e.cliente?.codigo_qr },
   { titulo: 'cliente', valor: (e) => [e.cliente?.nombre, e.cliente?.primer_apellido].filter(Boolean).join(' ') },
   { titulo: 'staff', valor: (e) => e.staff?.usuario },
+  { titulo: 'anulada', valor: (e) => (e.anulado_en ? 'sí' : '') },
+  { titulo: 'motivo', valor: (e) => e.motivo },
+  { titulo: 'lote_importado', valor: (e) => e.lote },
 ];
 
 router.get('/:slug/clientes/export', requiereStaffUOperador, async (req, res) => {
@@ -529,12 +538,13 @@ router.get('/:slug/clientes/export', requiereStaffUOperador, async (req, res) =>
   const csv = tipo === 'eventos'
     ? aCsv(COLUMNAS_EVENTOS, await todasLasFilas(() => supabase
       .from('sellos_eventos')
-      .select('creado_en, tipo, cantidad, monto, factura, premio, cliente:clientes!inner(codigo_qr, nombre, primer_apellido, negocio_id), staff(usuario)')
+      // staff!staff_id: quien la registró (sellos_eventos también apunta a staff en anulado_por).
+      .select('creado_en, tipo, cantidad, monto, factura, premio, anulado_en, motivo, lote, cliente:clientes!inner(codigo_qr, nombre, primer_apellido, negocio_id), staff:staff!staff_id(usuario)')
       .eq('cliente.negocio_id', negocio.id)
       .order('creado_en')))
     : aCsv(COLUMNAS_CLIENTES, await todasLasFilas(() => supabase
       .from('clientes')
-      .select('nombre, primer_apellido, segundo_apellido, telefono, correo, codigo_qr, sellos_actuales, puntos, premios_canjeados, creado_en')
+      .select('nombre, primer_apellido, segundo_apellido, nombre_comercial, identificacion, telefono, correo, codigo_qr, sellos_actuales, puntos, premios_canjeados, creado_en, importado_en, acepto_terminos')
       .eq('negocio_id', negocio.id)
       .order('creado_en')));
 

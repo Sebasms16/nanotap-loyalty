@@ -140,7 +140,7 @@ test('análisis del negocio: cifras, serie, horarios, personas y aislamiento', a
   assert.equal(r.serie.length, 31); // un punto por día, aunque no haya movimiento
   assert.equal(r.serie.reduce((t, p) => t + p.sellos, 0), 2);
   assert.equal(r.horario.reduce((t, h) => t + h.sellos, 0), 2);
-  assert.deepEqual(r.staff, [{ nombre: 'Ana', usuario: 'ana', sellos: 2, canjes: 1 }]);
+  assert.deepEqual(r.staff, [{ nombre: 'Ana', usuario: 'ana', sellos: 2, canjes: 1, monto: 0 }]);
   assert.deepEqual(r.mejores.map((c) => [c.nombre, c.sellos]), [['Luis Mora', 2]]);
   assert.deepEqual(r.en_riesgo.map((c) => c.nombre), ['Eva']); // último sello hace 60 días
   assert.deepEqual(r.cumpleanos.map((c) => [c.nombre, c.dia]), [['Luis Mora', 5]]);
@@ -522,4 +522,91 @@ test('promociones: eventos, análisis por día, promoción y vendedor; el histor
   // Al borrar el negocio se va todo lo suyo.
   await db.query(`delete from negocios where id = $1`, [n]);
   assert.equal((await db.query(`select count(*)::int c from promos_eventos where negocio_id = $1`, [n])).rows[0].c, 0);
+});
+
+test('puntos para empresas: anular compras, importar compras y clientes', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug, tipo_programa, colones_por_punto) values ('Distribuidora', 'distri', 'puntos', 1000) returning id`)).rows[0].id;
+  const nuevo = async (tel, extra = {}) => (await db.query(
+    `insert into clientes (negocio_id, nombre, telefono, correo, codigo_qr, acepto_terminos, identificacion)
+     values ($1, $2, $3, $4, $5, true, $6) returning id`,
+    [n, extra.nombre || 'Pulpería', tel, `${tel}@x.com`, `DIS-2026-${tel}`, extra.cedula || null])).rows[0].id;
+  const c1 = await nuevo('80000001');
+  await db.query(`insert into wallet_passes (cliente_id, plataforma, serial_number) values ($1, 'apple', 'serial-distri-1')`, [c1]);
+  const puntos = async (c) => (await db.query(`select puntos from clientes where id = $1`, [c])).rows[0].puntos;
+
+  // Compra normal y su anulación: resta, marca, libera la factura y no cuenta en los totales.
+  await db.query(`select sumar_puntos($1, $2, null, 50000, 'fe 001')`, [c1, n]);
+  const ev = (await db.query(`select id from sellos_eventos where cliente_id = $1 and tipo = 'puntos'`, [c1])).rows[0].id;
+  await assert.rejects(db.query(`select anular_compra($1, $2, null, '  ')`, [ev, n]), /motivo_requerido/);
+  await assert.rejects(db.query(`select anular_compra($1, $2, null, 'x')`, [ev, negocioA]), /compra_no_encontrada/);
+  const a = (await db.query(`select anular_compra($1, $2, null, 'Devolución') r`, [ev, n])).rows[0].r;
+  assert.equal(a.puntos_restados, 50);
+  assert.equal(a.puntos_actuales, 0);
+  await assert.rejects(db.query(`select anular_compra($1, $2, null, 'otra vez')`, [ev, n]), /compra_ya_anulada/);
+  const marcada = (await db.query(`select anulado_en is not null a, motivo from sellos_eventos where id = $1`, [ev])).rows[0];
+  assert.deepEqual(marcada, { a: true, motivo: 'Devolución' });
+  assert.equal((await db.query(`select count(*)::int c from sellos_eventos where evento_anulado = $1 and tipo = 'anulacion'`, [ev])).rows[0].c, 1);
+  assert.equal((await db.query(`select puntos_ganados($1, now() - interval '1 day', now() + interval '1 minute') p`, [c1])).rows[0].p, 0);
+  // La factura quedó libre: se puede registrar bien.
+  await db.query(`select sumar_puntos($1, $2, null, 45000, 'FE001')`, [c1, n]);
+  assert.equal(await puntos(c1), 45);
+  // Si ya usó los puntos, no se puede anular (quedaría en negativo).
+  await db.query(`update clientes set puntos = 10 where id = $1`, [c1]);
+  const ev2 = (await db.query(`select id from sellos_eventos where cliente_id = $1 and tipo = 'puntos' and anulado_en is null`, [c1])).rows[0].id;
+  await assert.rejects(db.query(`select anular_compra($1, $2, null, 'x')`, [ev2, n]), /puntos_ya_usados/);
+  await db.query(`update clientes set puntos = 45 where id = $1`, [c1]);
+
+  // Importar compras: cada fila por separado, sin repetir facturas, y la tarjeta queda en cola.
+  const c2 = await nuevo('80000002');
+  const otro = (await db.query(`select id from clientes where negocio_id = $1 limit 1`, [negocioA])).rows[0].id;
+  const filas = [
+    { fila: 2, cliente_id: c1, monto: 100000, factura: 'fe-100' },
+    { fila: 3, cliente_id: c2, monto: 20000, factura: 'FE-101' },
+    { fila: 4, cliente_id: c2, monto: 30000, factura: 'FE001' },   // ya usada arriba
+    { fila: 5, cliente_id: otro, monto: 30000, factura: 'FE-102' }, // de otro negocio
+    { fila: 6, cliente_id: c2, monto: 500, factura: 'FE-103' },     // no alcanza un punto
+  ];
+  const lote = '33333333-3333-4333-8333-333333333333';
+  const r = (await db.query(`select importar_compras($1, $2::jsonb, $3) r`, [n, JSON.stringify(filas), lote])).rows[0].r;
+  assert.equal(r.aplicadas, 2);
+  assert.equal(r.puntos, 120);
+  assert.deepEqual(r.resultados.filter((x) => !x.ok).map((x) => [x.fila, x.error]),
+    [[4, 'factura_repetida'], [5, 'cliente_no_encontrado'], [6, 'monto_insuficiente']]);
+  assert.equal(await puntos(c1), 145);
+  assert.equal((await db.query(`select count(*)::int c from sellos_eventos where lote = $1`, [lote])).rows[0].c, 2);
+  assert.equal((await db.query(`select count(*)::int c from wallet_sync_pendientes where cliente_id = $1`, [c1])).rows[0].c, 1);
+  // Subir el mismo archivo otra vez no suma nada.
+  const r2 = (await db.query(`select importar_compras($1, $2::jsonb, $3) r`, [n, JSON.stringify(filas.slice(0, 2)), lote])).rows[0].r;
+  assert.equal(r2.aplicadas, 0);
+  assert.equal(await puntos(c1), 145);
+  // En un negocio de estampas no se importan compras.
+  await assert.rejects(db.query(`select importar_compras($1, '[]'::jsonb, $2)`, [negocioA, lote]), /programa_de_estampas/);
+
+  // Importar clientes: nuevos sin consentimiento; si el teléfono existe, solo se completa lo que falta.
+  const lista = [
+    { fila: 2, nombre: 'Ana', telefono: '80000003', correo: null, identificacion: '3-101-123456', nombre_comercial: 'Pulpería La Esquina', codigo_qr: 'DIS-2026-NUEVO001' },
+    { fila: 3, nombre: 'Otro nombre', telefono: '80000001', correo: 'nuevo@x.com', identificacion: '1-1111-1111', nombre_comercial: 'Bar El Mirador', codigo_qr: 'DIS-2026-NUEVO002' },
+    { fila: 4, nombre: 'Choque', telefono: '80000004', correo: null, identificacion: null, nombre_comercial: null, codigo_qr: 'DIS-2026-NUEVO001' }, // código repetido
+  ];
+  const rc = (await db.query(`select importar_clientes($1, $2::jsonb) r`, [n, JSON.stringify(lista)])).rows[0].r;
+  assert.equal(rc.creados, 1);
+  assert.equal(rc.actualizados, 1);
+  assert.deepEqual(rc.resultados.filter((x) => !x.ok).map((x) => x.fila), [4]);
+  const ana = (await db.query(`select acepto_terminos, importado_en is not null imp, correo, nombre_comercial from clientes where telefono = '80000003' and negocio_id = $1`, [n])).rows[0];
+  assert.deepEqual(ana, { acepto_terminos: false, imp: true, correo: null, nombre_comercial: 'Pulpería La Esquina' });
+  const existente = (await db.query(`select nombre, correo, nombre_comercial, identificacion from clientes where id = $1`, [c1])).rows[0];
+  assert.deepEqual(existente, { nombre: 'Pulpería', correo: '80000001@x.com', nombre_comercial: 'Bar El Mirador', identificacion: '1-1111-1111' });
+
+  // Bitácora de importaciones.
+  await db.query(`insert into importaciones (negocio_id, tipo, archivo, filas, aplicadas, con_error) values ($1, 'compras', 'enero.csv', 5, 2, 3)`, [n]);
+  await assert.rejects(db.query(`insert into importaciones (negocio_id, tipo) values ($1, 'otra')`, [n]), /check/);
+
+  // El análisis no cuenta las compras anuladas ni el evento de anulación, y suma el monto por usuario.
+  const st = (await db.query(`insert into staff (negocio_id, usuario, password_hash, nombre) values ($1, 'carlos', 'x', 'Carlos') returning id`, [n])).rows[0].id;
+  await db.query(`select sumar_puntos($1, $2, $3, 70000, 'FE-200')`, [c2, n, st]);
+  await db.query(`select sumar_puntos($1, $2, $3, 10000, 'FE-201')`, [c2, n, st]);
+  const anular = (await db.query(`select id from sellos_eventos where factura = 'FE-201'`)).rows[0].id;
+  await db.query(`select anular_compra($1, $2, $3, 'Error')`, [anular, n, st]);
+  const an = (await db.query(`select analisis_negocio($1, now() - interval '1 day', now() + interval '1 minute') r`, [n])).rows[0].r;
+  assert.deepEqual(an.staff.map((s) => [s.usuario, s.sellos, s.monto]), [['carlos', 1, 70000]]);
 });
