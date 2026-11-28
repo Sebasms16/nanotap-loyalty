@@ -17,4 +17,7 @@ module.exports = {
   limiteConsulta: limite(15, 30, 'Demasiadas consultas. Intente en unos minutos.'),
   limiteLogin: limite(15, 10, 'Demasiados intentos de inicio de sesión. Espere 15 minutos.'),
   limiteWallet: limite(15, 60, 'Demasiadas solicitudes. Intente en unos minutos.'),
+  // Página de promociones: se navega mucho (abrir y cerrar promociones); pedir por WhatsApp, menos.
+  limitePromos: limite(15, 300, 'Demasiadas solicitudes. Intente en unos minutos.'),
+  limitePedidos: limite(15, 40, 'Demasiados pedidos desde esta conexión. Intente en unos minutos.'),
 };

@@ -342,3 +342,19 @@ test('ruta de emprendedores: exige sesión y valida antes de tocar la base de da
   assert.match((await (await pedir('/api/negocios', json({ nombre: 'Café', slug: 'cafe', tipo_programa: 'rifa' }, token))).json()).error,
     /estampas, puntos, cashback o ruta/);
 });
+
+test('promociones: la página existe y la administración exige sesión', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const pagina = await pedir('/celicsa/promos');
+  assert.equal(pagina.status, 200);
+  assert.match(await pagina.text(), /promos\.js/);
+  // Sin sesión, nada de la administración responde.
+  for (const ruta of ['', '/analisis', '/pedidos', '/pedidos.csv', '/enlace?o=nfc']) {
+    assert.equal((await pedir(`/api/promos/admin/${id}${ruta}`)).status, 401, ruta);
+  }
+  assert.equal((await pedir(`/api/promos/admin/${id}/promos`, json({ titulo: '2x1' }))).status, 401);
+  assert.equal((await pedir(`/api/promos/admin/${id}/vendedores`, json({ nombre: 'Carlos', telefono: '88887777' }))).status, 401);
+  // Con sesión de operador, el id se valida antes de tocar la base de datos.
+  const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
+  assert.equal((await pedir('/api/promos/admin/no-uuid', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+});

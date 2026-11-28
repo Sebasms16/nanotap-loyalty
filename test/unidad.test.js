@@ -983,3 +983,51 @@ test('ruta de emprendedores: tarjetas de Apple y Google y la franja en el orden 
   assert.match(completa.backFields.find((c) => c.key === 'ultima_parada').value, /Completó la ruta: retire su premio en PodoSport/);
   assert.equal(completa.auxiliaryFields[0].key, 'retire');
 });
+
+test('promociones: mensaje de WhatsApp, números, vigencia y validación', () => {
+  const promos = require('../src/services/promos.service');
+  const datos = { vendedor: 'Carlos', negocio: 'Pulpería La Esquina', promocion: '2x1 en cajas de 24', vigencia: ' (vigente hasta el 15 de diciembre)' };
+  assert.equal(promos.armarMensaje(null, datos),
+    'Hola Carlos. Le escribo de Pulpería La Esquina. Me interesa la promoción «2x1 en cajas de 24» (vigente hasta el 15 de diciembre). ¿Me ayuda con el pedido?');
+  // Sin negocio se quita esa oración; sin vendedor, el saludo queda sin nombre; sin fecha, sin paréntesis.
+  assert.equal(promos.armarMensaje(null, { ...datos, negocio: '', vendedor: '', vigencia: '' }),
+    'Hola. Me interesa la promoción «2x1 en cajas de 24». ¿Me ayuda con el pedido?');
+  assert.equal(promos.armarMensaje('¡Buenas {vendedor}! Quiero «{promocion}».', datos), '¡Buenas Carlos! Quiero «2x1 en cajas de 24».');
+
+  assert.equal(promos.numeroWhatsapp('8888-7777'), '50688887777');
+  assert.equal(promos.numeroWhatsapp('+506 8888 7777'), '50688887777');
+  assert.equal(promos.numeroWhatsapp('+1 305 555 0100'), '13055550100');
+  assert.equal(promos.urlWhatsapp('50688887777', 'Hola ¿qué tal?'), 'https://wa.me/50688887777?text=Hola%20%C2%BFqu%C3%A9%20tal%3F');
+
+  const hoy = '2026-12-10';
+  assert.equal(promos.estado({ activa: true, inicio: null, fin: null }, hoy), 'visible');
+  assert.equal(promos.estado({ activa: true, inicio: '2026-12-10', fin: '2026-12-10' }, hoy), 'visible');
+  assert.equal(promos.estado({ activa: true, inicio: '2026-12-11', fin: null }, hoy), 'programada');
+  assert.equal(promos.estado({ activa: true, inicio: null, fin: '2026-12-09' }, hoy), 'vencida');
+  assert.equal(promos.estado({ activa: false, inicio: null, fin: null }, hoy), 'oculta');
+  assert.equal(promos.textoVigencia({ fin: '2026-12-15' }), 'Vigente hasta el 15 de diciembre');
+  // El día de hoy es el de Costa Rica (UTC-6): a las 2 a. m. UTC todavía es el día anterior.
+  assert.equal(promos.hoyCR(new Date('2026-12-11T02:00:00Z')), '2026-12-10');
+
+  assert.throws(() => promos.datosPromo({ titulo: '' }), /título/);
+  assert.throws(() => promos.datosPromo({ titulo: 'X', inicio: '2026-02-30' }), /no es válida/);
+  assert.throws(() => promos.revisarFechas({ inicio: '2026-12-10', fin: '2026-12-01' }), /antes/);
+  assert.throws(() => promos.datosPromo({ titulo: 'X', mensaje: 'Hola {cliente}' }), /\{cliente\}/);
+  assert.deepEqual(promos.datosPromo({ activa: false }, { parcial: true }), { activa: false });
+  assert.throws(() => promos.datosAjustes({ promos_activas: true }), /Solo Nanotap/);
+  assert.deepEqual(promos.datosAjustes({ promos_activas: true, promos_whatsapp: '2222-0000' }, { operador: true }),
+    { promos_activas: true, promos_whatsapp: '22220000' });
+  assert.throws(() => promos.datosVendedor({ nombre: 'Carlos', telefono: '123' }), /teléfono/);
+
+  assert.equal(promos.origen('nfc'), 'nfc');
+  assert.equal(promos.origen('<script>'), 'enlace');
+  assert.equal(promos.visitante('abc'), null);
+  assert.ok(promos.codigoValido(promos.nuevoCodigo()));
+  assert.ok(promos.esPdf(Buffer.from('%PDF-1.7 ...')));
+  assert.ok(!promos.esPdf(Buffer.from('<html>')));
+
+  // 7 días = hoy y los 6 anteriores, desde la medianoche de Costa Rica; el anterior, igual de largo.
+  const r = promos.rango('7d', new Date('2026-12-10T18:00:00Z'));
+  assert.equal(r.desde.toISOString(), '2026-12-04T06:00:00.000Z');
+  assert.equal(r.anteriorDesde.toISOString(), '2026-11-27T06:00:00.000Z');
+});

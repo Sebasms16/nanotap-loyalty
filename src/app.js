@@ -69,6 +69,7 @@ app.use('/api/negocios', require('./routes/negocios.routes'));
 app.use('/api/clientes', require('./routes/clientes.routes'));
 app.use('/api/staff', require('./routes/staff.routes'));
 app.use('/api/operador', require('./routes/operador.routes'));
+app.use('/api/promos', require('./routes/promos.routes'));
 app.use('/api/wallet/apple', require('./routes/wallet.apple.routes'));
 app.use('/api/wallet/google', require('./routes/wallet.google.routes'));
 app.use('/img', require('./routes/imagenes.routes'));
@@ -86,7 +87,7 @@ app.get(['/staff', '/staff/'], (req, res) => {
 });
 app.use(express.static(PUBLICO, { extensions: ['html'], index: 'index.html' }));
 
-// Páginas por negocio: /{slug}/inscripcion, /{slug}/consulta, /{slug}/privacidad, /{slug}/staff
+// Páginas por negocio: /{slug}/inscripcion, /{slug}/consulta, /{slug}/privacidad, /{slug}/promos, /{slug}/staff
 const paginaNegocio = (archivo) => (req, res, next) => {
   try { validarSlug(req.params.slug); } catch { return next(); }
   res.sendFile(path.join(PUBLICO, archivo));
@@ -94,6 +95,7 @@ const paginaNegocio = (archivo) => (req, res, next) => {
 app.get('/:slug/inscripcion', paginaNegocio('inscripcion.html'));
 app.get('/:slug/consulta', paginaNegocio('consulta.html'));
 app.get('/:slug/privacidad', paginaNegocio('privacidad.html'));
+app.get('/:slug/promos', paginaNegocio('promos.html'));
 app.get('/:slug/staff', (req, res) => res.redirect(`/staff/?negocio=${encodeURIComponent(req.params.slug)}`));
 app.get('/:slug', (req, res, next) => {
   try { validarSlug(req.params.slug); } catch { return next(); }

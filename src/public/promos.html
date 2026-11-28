@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es-CR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Promociones</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="promos-pagina">
+  <header class="promos-cabeza">
+    <button class="promos-atras" id="atras" type="button" aria-label="Volver a las promociones" hidden>‹</button>
+    <img id="logo" alt="" hidden>
+    <span id="nombre-cabeza" class="promos-nombre" hidden></span>
+  </header>
+
+  <main>
+    <div class="contenedor" id="carga"><p class="suave centro">Cargando promociones…</p></div>
+    <div class="contenedor" id="caja-error" hidden><div id="error-carga" class="mensaje error"></div></div>
+
+    <!-- Lista de promociones -->
+    <section id="lista" hidden>
+      <div class="promos-portada" id="portada">
+        <div><h1 id="titulo"></h1><p id="subtitulo"></p></div>
+      </div>
+      <div class="promos-grid" id="grid"></div>
+      <p class="suave centro promos-vacio" id="vacio" hidden>Por ahora no hay promociones. Vuelva pronto.</p>
+    </section>
+
+    <!-- Una promoción -->
+    <section id="detalle" hidden>
+      <div id="detalle-arte"></div>
+      <div class="promos-detalle">
+        <h2 id="detalle-titulo"></h2>
+        <span class="promos-vigencia" id="detalle-vigencia" hidden></span>
+        <p id="detalle-descripcion" class="promos-descripcion"></p>
+        <a class="boton secundario bloque" id="detalle-pdf" target="_blank" rel="noopener" hidden>Ver el PDF completo</a>
+      </div>
+      <div class="promos-pie">
+        <button class="boton bloque grande boton-whatsapp" id="pedir" type="button">Pedir por WhatsApp</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Elegir vendedor -->
+  <div class="promos-fondo" id="hoja-fondo" hidden></div>
+  <section class="promos-hoja" id="hoja" role="dialog" aria-modal="true" aria-labelledby="hoja-titulo" hidden>
+    <div class="promos-asa"></div>
+    <h2 id="hoja-titulo">¿Quién es su vendedor?</h2>
+    <p class="suave" id="hoja-ayuda">Su mensaje le llega directo por WhatsApp.</p>
+    <div id="vendedores" class="promos-vendedores" role="radiogroup" aria-labelledby="hoja-titulo"></div>
+    <div class="campo">
+      <label for="negocio-cliente">Nombre de su negocio <span class="opcional">(opcional)</span></label>
+      <input id="negocio-cliente" type="text" maxlength="80" autocomplete="organization" placeholder="Ej. Pulpería La Esquina">
+    </div>
+    <div id="error-hoja" class="mensaje error" hidden></div>
+    <button class="boton bloque grande boton-whatsapp" id="escribir" type="button">Escribir por WhatsApp</button>
+    <button class="boton bloque secundario" id="cancelar" type="button" style="margin-top:0.5rem">Cancelar</button>
+  </section>
+
+  <script src="/js/comun.js"></script>
+  <script src="/js/promos.js"></script>
+</body>
+</html>

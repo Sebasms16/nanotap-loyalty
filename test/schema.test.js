@@ -473,3 +473,53 @@ test('ruta de emprendedores: cada puesto pone su estampa, en el orden de la visi
   await db.query('select reiniciar_inactivos()');
   assert.deepEqual(await visitas(jose), ['aaaa0002', 'aaaa0001']);
 });
+
+test('promociones: eventos, análisis por día, promoción y vendedor; el historial sobrevive a los borrados', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug, promos_activas) values ('Celicsa', 'celicsa', true) returning id`)).rows[0].id;
+  const p = (await db.query(`insert into promos (negocio_id, titulo, fin) values ($1, '2x1', current_date + 5) returning id`, [n])).rows[0].id;
+  const vend = (await db.query(`insert into vendedores (negocio_id, nombre, telefono, codigo) values ($1, 'Carlos Mora', '88887777', 'aaaa1111') returning id`, [n])).rows[0].id;
+  // El código del vendedor no se repite dentro del negocio.
+  await assert.rejects(db.query(`insert into vendedores (negocio_id, nombre, telefono, codigo) values ($1, 'Otro', '88880000', 'aaaa1111')`, [n]), /duplicate|unique/);
+  await assert.rejects(db.query(`insert into promos_eventos (negocio_id, tipo) values ($1, 'clic')`, [n]), /check/);
+
+  const ev = (tipo, extra = {}) => db.query(
+    `insert into promos_eventos (negocio_id, tipo, promo_id, promo_titulo, vendedor_id, vendedor_nombre, origen, visitante, negocio_cliente, creado_en)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10::timestamptz, now()))`,
+    [n, tipo, extra.promo ? p : null, extra.promo ? '2x1' : null, extra.vend ? vend : null, extra.vend ? 'Carlos Mora' : null,
+      extra.origen || null, extra.visitante || null, extra.negocio || null, extra.cuando || null]);
+  await ev('visita', { origen: 'nfc', visitante: 'v1', vend: true });
+  await ev('visita', { origen: 'qr', visitante: 'v2' });
+  await ev('visita', { origen: 'qr', visitante: 'v2' });
+  await ev('visita', { visitante: 'v3', cuando: new Date(Date.now() - 40 * 86400000).toISOString() }); // fuera del rango
+  await ev('vista', { promo: true });
+  await ev('pedido', { promo: true, vend: true, negocio: 'Pulpería La Esquina' });
+  await ev('pedido', { promo: true, negocio: 'pulpería la esquina' }); // sin vendedor; mismo negocio escrito distinto
+  const a = async () => (await db.query(`select analisis_promos($1, now() - interval '7 days', now() + interval '1 minute') r`, [n])).rows[0].r;
+
+  let r = await a();
+  assert.equal(r.visitas, 3);
+  assert.equal(r.visitantes, 2);
+  assert.equal(r.pedidos, 2);
+  assert.equal(r.pedidos_sin_vendedor, 1);
+  assert.equal(r.negocios, 1);
+  assert.deepEqual(r.por_origen, { nfc: 1, qr: 2, enlace: 0 });
+  assert.ok(r.por_dia.length >= 8);
+  assert.equal(r.por_dia.reduce((s, d) => s + d.visitas, 0), 3);
+  assert.deepEqual(r.por_promo.map((x) => [x.titulo, x.vistas, x.pedidos]), [['2x1', 1, 2]]);
+  assert.deepEqual(r.por_vendedor.map((x) => [x.nombre, x.pedidos, x.visitas]), [['Carlos Mora', 1, 1]]);
+
+  // Borrar la promoción o al vendedor no borra el historial: queda con su título y su nombre.
+  await db.query(`delete from promos where id = $1`, [p]);
+  await db.query(`delete from vendedores where id = $1`, [vend]);
+  r = await a();
+  assert.equal(r.pedidos, 2);
+  assert.deepEqual(r.por_promo.map((x) => [x.titulo, x.pedidos]), [['2x1', 2]]);
+  assert.deepEqual(r.por_vendedor.map((x) => [x.nombre, x.pedidos]), [['Carlos Mora', 1]]);
+  assert.equal(r.pedidos_sin_vendedor, 1);
+
+  // Otro negocio no ve nada de este.
+  assert.equal((await db.query(`select analisis_promos($1, now() - interval '7 days', now()) r`, [negocioB])).rows[0].r.visitas, 0);
+  // Al borrar el negocio se va todo lo suyo.
+  await db.query(`delete from negocios where id = $1`, [n]);
+  assert.equal((await db.query(`select count(*)::int c from promos_eventos where negocio_id = $1`, [n])).rows[0].c, 0);
+});

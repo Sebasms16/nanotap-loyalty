@@ -478,6 +478,7 @@
       $('#ir-analisis').hidden = rol !== 'administrador'; // solo el dueño ve el análisis
       // y los mensajes a clientes, si Nanotap los activó para el negocio
       $('#ir-mensajes').hidden = rol !== 'administrador' || !negocio.notificaciones_activas;
+      $('#ir-promos').hidden = rol !== 'administrador' || !negocio.promos_activas;
       if (negocio.tipo_programa === 'puntos') {
         document.title = `Staff · ${negocio.nombre} · Puntos`;
         $('#exportar-eventos').textContent = 'Historial de puntos';

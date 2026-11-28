@@ -1247,6 +1247,9 @@
     analisisDe = null;
     $('#analisis-detalle').open = conAnalisis;
     if (conAnalisis) montarAnalisisNegocio();
+    $('#promos-negocio').replaceChildren();
+    promosDe = null;
+    $('#promos-detalle').open = false;
     $('#detalle').hidden = false;
     $('#detalle').scrollIntoView({ behavior: 'smooth' });
   }
@@ -1262,6 +1265,14 @@
     });
   }
   $('#analisis-detalle').addEventListener('toggle', () => { if ($('#analisis-detalle').open) montarAnalisisNegocio(); });
+
+  // Promociones: también se cargan recién al desplegarlas.
+  let promosDe = null;
+  $('#promos-detalle').addEventListener('toggle', () => {
+    if (!$('#promos-detalle').open || !seleccionado || promosDe === seleccionado.id) return;
+    promosDe = seleccionado.id;
+    window.NT.promosAdmin.montar($('#promos-negocio'), { negocioId: seleccionado.id, token, operador: true, alNoAutorizado: salir });
+  });
 
   let analisisGeneral = null;
   $('#analisis-general').addEventListener('toggle', () => {

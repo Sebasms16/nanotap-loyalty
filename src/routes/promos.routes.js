@@ -1,0 +1,384 @@
+// /api/promos — página pública de promociones con pedido por WhatsApp (/p/:slug) y su
+// administración (/admin/:id), que pueden usar el operador y el administrador del negocio.
+const express = require('express');
+const QRCode = require('qrcode');
+const env = require('../config/env');
+const supabase = require('../db/supabaseClient');
+const promos = require('../services/promos.service');
+const v = require('../utils/validacion');
+const log = require('../utils/logger');
+const { aCsv } = require('../utils/csv');
+const { HttpError, errorDb } = require('../utils/errores');
+const { requiereStaffUOperador } = require('../middlewares/auth.middleware');
+const { limitePromos, limitePedidos } = require('../middlewares/limites.middleware');
+
+const router = express.Router();
+
+const CAMPOS_NEGOCIO = 'id, slug, nombre, activo, logo_url, color_primario, color_secundario, promos_activas, '
+  + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url';
+const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, creado_en, actualizado_en';
+const CAMPOS_VENDEDOR = 'id, nombre, zona, telefono, codigo, activo, orden, creado_en';
+
+async function negocioPorSlug(slug) {
+  const { data, error } = await supabase.from('negocios').select(CAMPOS_NEGOCIO).eq('slug', String(slug).toLowerCase()).maybeSingle();
+  if (error) throw errorDb(error, 'buscar negocio de promociones');
+  if (!data || !data.activo || !data.promos_activas) throw new HttpError(404, 'Esta página de promociones no existe o no está disponible.');
+  return data;
+}
+
+async function listar(tabla, campos, negocioId) {
+  const { data, error } = await supabase.from(tabla).select(campos).eq('negocio_id', negocioId)
+    .order('orden').order('creado_en');
+  if (error) throw errorDb(error, `leer ${tabla}`);
+  return data;
+}
+
+async function registrar(evento) {
+  const { error } = await supabase.from('promos_eventos').insert(evento);
+  // El análisis no debe impedir que el cliente vea la página o escriba: se anota y se sigue.
+  if (error) log.error('no se pudo registrar el evento de promociones', { negocio_id: evento.negocio_id, operacion: 'evento_promos', error });
+}
+
+const promoPublica = (p) => ({
+  id: p.id, titulo: p.titulo, descripcion: p.descripcion, imagen_url: p.imagen_url, pdf_url: p.pdf_url,
+  fin: p.fin, vigencia: promos.textoVigencia(p),
+});
+
+// ---------------------------------------------------------------------------
+// Página pública
+// ---------------------------------------------------------------------------
+// ?v=codigo: el enlace de la tarjeta de un vendedor (queda escogido). ?o=nfc|qr: de dónde llegó.
+// ?visitante=: número al azar del teléfono, para contar visitantes únicos.
+router.get('/p/:slug', limitePromos, async (req, res) => {
+  const negocio = await negocioPorSlug(req.params.slug);
+  const hoy = promos.hoyCR();
+  const [lista, vendedores] = await Promise.all([
+    listar('promos', CAMPOS_PROMO, negocio.id),
+    listar('vendedores', CAMPOS_VENDEDOR, negocio.id),
+  ]);
+  const activos = vendedores.filter((x) => x.activo);
+  const deTarjeta = promos.codigoValido(req.query.v) ? activos.find((x) => x.codigo === req.query.v) : null;
+  const quien = promos.visitante(req.query.visitante);
+
+  // Una visita por visitante cada 30 minutos (recargar la página no cuenta de nuevo).
+  let repetida = false;
+  if (quien) {
+    const { data } = await supabase.from('promos_eventos').select('id').eq('negocio_id', negocio.id)
+      .eq('tipo', 'visita').eq('visitante', quien).gte('creado_en', new Date(Date.now() - 30 * 60000).toISOString()).limit(1);
+    repetida = Boolean(data?.length);
+  }
+  if (!repetida) {
+    await registrar({
+      negocio_id: negocio.id, tipo: 'visita', origen: promos.origen(req.query.o), visitante: quien,
+      vendedor_id: deTarjeta?.id || null, vendedor_nombre: deTarjeta?.nombre || null,
+    });
+  }
+
+  res.json({
+    negocio: {
+      nombre: negocio.nombre, slug: negocio.slug, logo_url: negocio.logo_url,
+      color_primario: negocio.color_primario, color_secundario: negocio.color_secundario,
+      titulo: negocio.promos_titulo, subtitulo: negocio.promos_subtitulo, portada_url: negocio.promos_portada_url,
+      con_numero_general: Boolean(negocio.promos_whatsapp),
+    },
+    promos: lista.filter((p) => promos.visible(p, hoy)).map(promoPublica),
+    // Sin el teléfono: el número se usa recién al pedir (y así cada pedido queda registrado).
+    vendedores: activos.map((x) => ({ id: x.id, nombre: x.nombre, zona: x.zona })),
+    vendedor_de_tarjeta: deTarjeta?.id || null,
+  });
+});
+
+// El cliente abrió una promoción.
+router.post('/p/:slug/vista', limitePromos, async (req, res) => {
+  const negocio = await negocioPorSlug(req.params.slug);
+  if (!v.esUuid(req.body.promo_id)) throw new HttpError(404, 'Promoción no encontrada.');
+  const { data: promo, error } = await supabase.from('promos').select('id, titulo')
+    .eq('id', req.body.promo_id).eq('negocio_id', negocio.id).maybeSingle();
+  if (error) throw errorDb(error, 'leer promoción');
+  if (!promo) throw new HttpError(404, 'Promoción no encontrada.');
+  await registrar({ negocio_id: negocio.id, tipo: 'vista', promo_id: promo.id, promo_titulo: promo.titulo, visitante: promos.visitante(req.body.visitante) });
+  res.json({ ok: true });
+});
+
+// Pedir por WhatsApp: arma el mensaje, registra el pedido y devuelve el enlace de WhatsApp.
+// vendedor_id null = "no tengo vendedor": va al número general del negocio.
+router.post('/p/:slug/pedido', limitePedidos, async (req, res) => {
+  const negocio = await negocioPorSlug(req.params.slug);
+  if (!v.esUuid(req.body.promo_id)) throw new HttpError(404, 'Promoción no encontrada.');
+  const { data: promo, error } = await supabase.from('promos').select(CAMPOS_PROMO)
+    .eq('id', req.body.promo_id).eq('negocio_id', negocio.id).maybeSingle();
+  if (error) throw errorDb(error, 'leer promoción');
+  if (!promo || !promos.visible(promo)) throw new HttpError(404, 'Esta promoción ya no está disponible.');
+
+  let vendedor = null;
+  if (req.body.vendedor_id) {
+    if (!v.esUuid(req.body.vendedor_id)) throw new HttpError(404, 'Vendedor no encontrado.');
+    const { data, error: e } = await supabase.from('vendedores').select(CAMPOS_VENDEDOR)
+      .eq('id', req.body.vendedor_id).eq('negocio_id', negocio.id).eq('activo', true).maybeSingle();
+    if (e) throw errorDb(e, 'leer vendedor');
+    if (!data) throw new HttpError(404, 'Ese vendedor ya no está disponible. Elija otro.');
+    vendedor = data;
+  }
+  const telefono = vendedor ? vendedor.telefono : negocio.promos_whatsapp;
+  if (!telefono) throw new HttpError(409, `Elija a su vendedor de la lista. ${negocio.nombre} todavía no tiene un número general de ventas.`);
+
+  const negocioCliente = v.texto(req.body.negocio_cliente, 'nombre de su negocio', { max: 80 });
+  const texto = promos.armarMensaje(promo.mensaje || negocio.promos_mensaje, {
+    vendedor: vendedor?.nombre.split(' ')[0],
+    negocio: negocioCliente,
+    promocion: promo.titulo,
+    vigencia: promo.fin ? ` (vigente hasta el ${promos.fechaLarga(promo.fin)})` : '',
+  });
+  await registrar({
+    negocio_id: negocio.id, tipo: 'pedido', promo_id: promo.id, promo_titulo: promo.titulo,
+    vendedor_id: vendedor?.id || null, vendedor_nombre: vendedor?.nombre || null,
+    origen: promos.origen(req.body.origen), visitante: promos.visitante(req.body.visitante), negocio_cliente: negocioCliente,
+  });
+  res.json({ url: promos.urlWhatsapp(promos.numeroWhatsapp(telefono), texto), texto });
+});
+
+// ---------------------------------------------------------------------------
+// Administración: el operador (cualquier negocio) o el administrador del negocio (si se le activó).
+// ---------------------------------------------------------------------------
+async function acceso(req, res, next) {
+  if (!v.esUuid(req.params.id)) return next(new HttpError(404, 'Negocio no encontrado.'));
+  if (req.staff) {
+    if (req.staff.negocio_id !== req.params.id) return next(new HttpError(403, 'No tiene acceso a este negocio.'));
+    if (req.staff.rol !== 'administrador') return next(new HttpError(403, 'Solo el administrador del negocio puede editar las promociones.'));
+  }
+  const { data, error } = await supabase.from('negocios').select(CAMPOS_NEGOCIO).eq('id', req.params.id).maybeSingle();
+  if (error) return next(errorDb(error, 'leer negocio'));
+  if (!data) return next(new HttpError(404, 'Negocio no encontrado.'));
+  if (req.staff && !data.promos_activas) return next(new HttpError(403, 'Las promociones no están activadas para su negocio. Escríbale a Nanotap.'));
+  req.negocio = data;
+  next();
+}
+const admin = [requiereStaffUOperador, acceso];
+const crudo = express.raw({ type: ['image/*', 'application/pdf', 'application/octet-stream'], limit: '16mb' });
+
+function ajustesDe(n) {
+  return {
+    promos_activas: n.promos_activas, promos_titulo: n.promos_titulo, promos_subtitulo: n.promos_subtitulo,
+    promos_whatsapp: n.promos_whatsapp, promos_mensaje: n.promos_mensaje, promos_portada_url: n.promos_portada_url,
+  };
+}
+
+// Todo lo que muestra el panel: ajustes, promociones (con su estado y sus números de 30 días) y vendedores.
+router.get('/admin/:id', admin, async (req, res) => {
+  const n = req.negocio;
+  const [lista, vendedores, numeros] = await Promise.all([
+    listar('promos', CAMPOS_PROMO, n.id),
+    listar('vendedores', CAMPOS_VENDEDOR, n.id),
+    promos.analisis(n.id, '30d'),
+  ]);
+  const hoy = promos.hoyCR();
+  const dePromo = new Map(numeros.por_promo.filter((x) => x.promo_id).map((x) => [x.promo_id, x]));
+  const deVendedor = new Map(numeros.por_vendedor.filter((x) => x.vendedor_id).map((x) => [x.vendedor_id, x]));
+  res.json({
+    negocio: { id: n.id, slug: n.slug, nombre: n.nombre, logo_url: n.logo_url, color_primario: n.color_primario, color_secundario: n.color_secundario },
+    ajustes: ajustesDe(n),
+    mensaje_predeterminado: promos.MENSAJE_PREDETERMINADO,
+    etiquetas: promos.ETIQUETAS,
+    promos: lista.map((p) => ({ ...p, estado: promos.estado(p, hoy), vistas_30d: dePromo.get(p.id)?.vistas || 0, pedidos_30d: dePromo.get(p.id)?.pedidos || 0 })),
+    vendedores: vendedores.map((x) => ({ ...x, pedidos_30d: deVendedor.get(x.id)?.pedidos || 0, visitas_30d: deVendedor.get(x.id)?.visitas || 0 })),
+  });
+});
+
+router.patch('/admin/:id/ajustes', admin, async (req, res) => {
+  const datos = promos.datosAjustes(req.body, { operador: Boolean(req.operador) });
+  if (!Object.keys(datos).length) throw new HttpError(400, 'No hay cambios para guardar.');
+  const { data, error } = await supabase.from('negocios').update(datos).eq('id', req.negocio.id).select(CAMPOS_NEGOCIO).single();
+  if (error) throw errorDb(error, 'guardar ajustes de promociones');
+  log.info('ajustes de promociones guardados', { negocio_id: req.negocio.id, operacion: 'ajustes_promos', campos: Object.keys(datos) });
+  res.json({ ajustes: ajustesDe(data) });
+});
+
+// Foto de portada de la página (arriba de las promociones). DELETE la quita.
+router.post('/admin/:id/portada', admin, crudo, async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(415, 'Suba una imagen JPG, PNG o WebP.');
+  const url = await promos.guardarArchivo(req.negocio.id, 'portada', req.body, 'imagen');
+  const { data, error } = await supabase.from('negocios').update({ promos_portada_url: url }).eq('id', req.negocio.id).select(CAMPOS_NEGOCIO).single();
+  if (error) throw errorDb(error, 'guardar portada');
+  res.json({ ajustes: ajustesDe(data) });
+});
+router.delete('/admin/:id/portada', admin, async (req, res) => {
+  const { data, error } = await supabase.from('negocios').update({ promos_portada_url: null }).eq('id', req.negocio.id).select(CAMPOS_NEGOCIO).single();
+  if (error) throw errorDb(error, 'quitar portada');
+  res.json({ ajustes: ajustesDe(data) });
+});
+
+// --- Promociones ---------------------------------------------------------------
+async function promoDelNegocio(req) {
+  if (!v.esUuid(req.params.promo)) throw new HttpError(404, 'Promoción no encontrada.');
+  const { data, error } = await supabase.from('promos').select(CAMPOS_PROMO).eq('id', req.params.promo).eq('negocio_id', req.negocio.id).maybeSingle();
+  if (error) throw errorDb(error, 'leer promoción');
+  if (!data) throw new HttpError(404, 'Promoción no encontrada.');
+  return data;
+}
+const conEstado = (p) => ({ ...p, estado: promos.estado(p) });
+
+router.post('/admin/:id/promos', admin, async (req, res) => {
+  const datos = promos.datosPromo(req.body);
+  promos.revisarFechas(datos);
+  const lista = await listar('promos', 'id, orden', req.negocio.id);
+  if (lista.length >= promos.MAX_PROMOS) throw new HttpError(409, `Puede tener hasta ${promos.MAX_PROMOS} promociones. Borre las que ya vencieron.`);
+  // Las nuevas van primero.
+  const orden = lista.length ? Math.min(...lista.map((p) => p.orden)) - 1 : 0;
+  const { data, error } = await supabase.from('promos').insert({ ...datos, negocio_id: req.negocio.id, orden }).select(CAMPOS_PROMO).single();
+  if (error) throw errorDb(error, 'crear promoción');
+  log.info('promoción creada', { negocio_id: req.negocio.id, operacion: 'crear_promo', promo_id: data.id });
+  res.status(201).json({ promo: conEstado(data) });
+});
+
+router.patch('/admin/:id/promos/:promo', admin, async (req, res) => {
+  const actual = await promoDelNegocio(req);
+  const datos = promos.datosPromo(req.body, { parcial: true });
+  if (!Object.keys(datos).length) throw new HttpError(400, 'No hay cambios para guardar.');
+  promos.revisarFechas({ ...actual, ...datos });
+  const { data, error } = await supabase.from('promos').update({ ...datos, actualizado_en: new Date().toISOString() })
+    .eq('id', actual.id).select(CAMPOS_PROMO).single();
+  if (error) throw errorDb(error, 'editar promoción');
+  res.json({ promo: conEstado(data) });
+});
+
+// Borra la promoción. El historial conserva su título (promos_eventos.promo_titulo).
+router.delete('/admin/:id/promos/:promo', admin, async (req, res) => {
+  const actual = await promoDelNegocio(req);
+  const { error } = await supabase.from('promos').delete().eq('id', actual.id);
+  if (error) throw errorDb(error, 'borrar promoción');
+  log.info('promoción borrada', { negocio_id: req.negocio.id, operacion: 'borrar_promo', promo_id: actual.id });
+  res.json({ ok: true });
+});
+
+// Foto (?tipo=imagen) o PDF (?tipo=pdf) de la promoción; el cuerpo es el archivo tal cual.
+router.post('/admin/:id/promos/:promo/archivo', admin, crudo, async (req, res) => {
+  const actual = await promoDelNegocio(req);
+  const tipo = req.query.tipo === 'pdf' ? 'pdf' : 'imagen';
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(415, tipo === 'pdf' ? 'Suba un archivo PDF.' : 'Suba una imagen JPG, PNG o WebP.');
+  const url = await promos.guardarArchivo(req.negocio.id, `promo-${actual.id.slice(0, 8)}-${tipo}`, req.body, tipo);
+  const campo = tipo === 'pdf' ? 'pdf_url' : 'imagen_url';
+  const { data, error } = await supabase.from('promos').update({ [campo]: url, actualizado_en: new Date().toISOString() })
+    .eq('id', actual.id).select(CAMPOS_PROMO).single();
+  if (error) throw errorDb(error, 'guardar archivo de promoción');
+  res.json({ promo: conEstado(data) });
+});
+router.delete('/admin/:id/promos/:promo/archivo', admin, async (req, res) => {
+  const actual = await promoDelNegocio(req);
+  const campo = req.query.tipo === 'pdf' ? 'pdf_url' : 'imagen_url';
+  const { data, error } = await supabase.from('promos').update({ [campo]: null }).eq('id', actual.id).select(CAMPOS_PROMO).single();
+  if (error) throw errorDb(error, 'quitar archivo de promoción');
+  res.json({ promo: conEstado(data) });
+});
+
+// Nuevo orden: { ids: [...] } con todas las promociones, de la primera a la última.
+router.post('/admin/:id/promos-orden', admin, async (req, res) => {
+  const ids = Array.isArray(req.body.ids) ? req.body.ids : [];
+  const lista = await listar('promos', 'id', req.negocio.id);
+  const propias = new Set(lista.map((p) => p.id));
+  if (ids.length !== propias.size || new Set(ids).size !== ids.length || !ids.every((id) => propias.has(id))) {
+    throw new HttpError(400, 'La lista de promociones cambió. Recargue la página e intente de nuevo.');
+  }
+  for (const [i, id] of ids.entries()) {
+    const { error } = await supabase.from('promos').update({ orden: i }).eq('id', id).eq('negocio_id', req.negocio.id);
+    if (error) throw errorDb(error, 'ordenar promociones');
+  }
+  res.json({ ok: true });
+});
+
+// --- Vendedores ----------------------------------------------------------------
+async function vendedorDelNegocio(req) {
+  if (!v.esUuid(req.params.vendedor)) throw new HttpError(404, 'Vendedor no encontrado.');
+  const { data, error } = await supabase.from('vendedores').select(CAMPOS_VENDEDOR).eq('id', req.params.vendedor).eq('negocio_id', req.negocio.id).maybeSingle();
+  if (error) throw errorDb(error, 'leer vendedor');
+  if (!data) throw new HttpError(404, 'Vendedor no encontrado.');
+  return data;
+}
+
+router.post('/admin/:id/vendedores', admin, async (req, res) => {
+  const datos = promos.datosVendedor(req.body);
+  const lista = await listar('vendedores', 'id, orden', req.negocio.id);
+  if (lista.length >= promos.MAX_VENDEDORES) throw new HttpError(409, `Puede tener hasta ${promos.MAX_VENDEDORES} vendedores.`);
+  const orden = lista.length ? Math.max(...lista.map((x) => x.orden)) + 1 : 0;
+  for (let intento = 0; intento < 3; intento++) {
+    const { data, error } = await supabase.from('vendedores')
+      .insert({ ...datos, negocio_id: req.negocio.id, codigo: promos.nuevoCodigo(), orden }).select(CAMPOS_VENDEDOR).single();
+    if (!error) {
+      log.info('vendedor creado', { negocio_id: req.negocio.id, operacion: 'crear_vendedor', vendedor_id: data.id });
+      return res.status(201).json({ vendedor: data });
+    }
+    if (error.code !== '23505') throw errorDb(error, 'crear vendedor'); // si choca el código, se intenta con otro
+  }
+  throw new Error('no se pudo generar un código único de vendedor');
+});
+
+router.patch('/admin/:id/vendedores/:vendedor', admin, async (req, res) => {
+  const actual = await vendedorDelNegocio(req);
+  const datos = promos.datosVendedor(req.body, { parcial: true });
+  if (!Object.keys(datos).length) throw new HttpError(400, 'No hay cambios para guardar.');
+  const { data, error } = await supabase.from('vendedores').update(datos).eq('id', actual.id).select(CAMPOS_VENDEDOR).single();
+  if (error) throw errorDb(error, 'editar vendedor');
+  res.json({ vendedor: data });
+});
+
+// Borra al vendedor. El historial conserva su nombre; sus tarjetas NFC pasan a mostrar la lista.
+router.delete('/admin/:id/vendedores/:vendedor', admin, async (req, res) => {
+  const actual = await vendedorDelNegocio(req);
+  const { error } = await supabase.from('vendedores').delete().eq('id', actual.id);
+  if (error) throw errorDb(error, 'borrar vendedor');
+  log.info('vendedor borrado', { negocio_id: req.negocio.id, operacion: 'borrar_vendedor', vendedor_id: actual.id });
+  res.json({ ok: true });
+});
+
+// Enlace y QR para imprimir o grabar en tarjetas NFC. ?o=nfc|qr (de dónde llegan) y ?v=codigo
+// (tarjeta de un vendedor). El QR va en alta resolución para imprimirlo.
+router.get('/admin/:id/enlace', admin, async (req, res) => {
+  const consulta = new URLSearchParams({ o: req.query.o === 'nfc' ? 'nfc' : 'qr' });
+  if (req.query.v !== undefined) {
+    if (!promos.codigoValido(req.query.v)) throw new HttpError(404, 'Vendedor no encontrado.');
+    consulta.set('v', req.query.v);
+  }
+  const url = `${env.baseUrl}/${req.negocio.slug}/promos?${consulta}`;
+  res.json({ url, qr: await QRCode.toDataURL(url, { margin: 2, width: 1024, errorCorrectionLevel: 'M' }) });
+});
+
+// --- Análisis e historial ------------------------------------------------------------
+const periodo = (q) => (promos.PERIODOS[q] ? q : '30d');
+
+router.get('/admin/:id/analisis', admin, async (req, res) => {
+  res.json(await promos.analisis(req.negocio.id, periodo(req.query.periodo)));
+});
+
+const CAMPOS_PEDIDO = 'creado_en, promo_titulo, vendedor_nombre, negocio_cliente, origen';
+async function pedidos(negocioId, desde, { limite, desdeFila = 0 }) {
+  const { data, error, count } = await supabase.from('promos_eventos').select(CAMPOS_PEDIDO, { count: 'exact' })
+    .eq('negocio_id', negocioId).eq('tipo', 'pedido').gte('creado_en', desde.toISOString())
+    .order('creado_en', { ascending: false }).range(desdeFila, desdeFila + limite - 1);
+  if (error) throw errorDb(error, 'leer historial de pedidos');
+  return { filas: data, total: count };
+}
+
+router.get('/admin/:id/pedidos', admin, async (req, res) => {
+  const r = promos.rango(periodo(req.query.periodo));
+  const pagina = Math.max(1, Math.min(1000, Number.parseInt(req.query.pagina, 10) || 1));
+  const POR_PAGINA = 50;
+  const { filas, total } = await pedidos(req.negocio.id, r.desde, { limite: POR_PAGINA, desdeFila: (pagina - 1) * POR_PAGINA });
+  res.json({ pedidos: filas, total, pagina, paginas: Math.max(1, Math.ceil(total / POR_PAGINA)) });
+});
+
+router.get('/admin/:id/pedidos.csv', admin, async (req, res) => {
+  const r = promos.rango(periodo(req.query.periodo));
+  const { filas } = await pedidos(req.negocio.id, r.desde, { limite: 10000 });
+  const fecha = (iso) => new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+  const csv = aCsv([
+    { titulo: 'fecha', valor: (f) => fecha(f.creado_en) },
+    { titulo: 'negocio del cliente', valor: (f) => f.negocio_cliente },
+    { titulo: 'promoción', valor: (f) => f.promo_titulo },
+    { titulo: 'vendedor', valor: (f) => f.vendedor_nombre || 'Sin vendedor (número general)' },
+    { titulo: 'llegó por', valor: (f) => ({ nfc: 'Tarjeta NFC', qr: 'QR', enlace: 'Enlace' }[f.origen] || 'Enlace') },
+  ], filas);
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="pedidos-${req.negocio.slug}-${promos.hoyCR()}.csv"`);
+  res.send(csv);
+});
+
+module.exports = router;

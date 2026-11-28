@@ -1,0 +1,218 @@
+// Promociones con pedido por WhatsApp (página /{slug}/promos, ej. para las tarjetas NFC).
+//  - El negocio sube sus promociones (foto y/o PDF) con fechas de vigencia y registra a sus
+//    vendedores con su WhatsApp. El cliente elige una promoción y a su vendedor (o "no tengo")
+//    y se abre WhatsApp con el mensaje armado aquí.
+//  - Cada vendedor tiene un código para el enlace de sus tarjetas (?v=codigo): quien toca su
+//    tarjeta lo tiene ya escogido, y sus visitas cuentan para él.
+//  - Eventos (promos_eventos): visita, vista y pedido; con ellos se arma el análisis y el historial.
+const crypto = require('node:crypto');
+const supabase = require('../db/supabaseClient');
+const estampas = require('./estampas.service');
+const v = require('../utils/validacion');
+const log = require('../utils/logger');
+const { HttpError, errorDb } = require('../utils/errores');
+
+const BUCKET = 'promos';
+const MAX_PROMOS = 60;
+const MAX_VENDEDORES = 100;
+const MAX_PDF = 15 * 1024 * 1024;
+const ORIGENES = ['nfc', 'qr', 'enlace'];
+const CODIGO_RE = /^[0-9a-f]{8}$/;
+const VISITANTE_RE = /^[A-Za-z0-9_-]{8,40}$/;
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+// Mensaje de WhatsApp si el negocio no escribe uno propio. Cada oración con un dato que falta
+// (ej. no escribió su negocio) se quita entera.
+const MENSAJE_PREDETERMINADO = 'Hola {vendedor}. Le escribo de {negocio}. Me interesa la promoción «{promocion}»{vigencia}. ¿Me ayuda con el pedido?';
+const ETIQUETAS = ['{vendedor}', '{negocio}', '{promocion}', '{vigencia}'];
+
+// --- Fechas (Costa Rica) -------------------------------------------------------
+const hoyCR = (fecha = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(fecha);
+
+function fechaLarga(iso) {
+  if (!iso || !FECHA_RE.test(iso)) return '';
+  const [, m, d] = iso.split('-').map(Number);
+  return `${d} de ${MESES[m - 1]}`;
+}
+
+// visible | programada (empieza después) | vencida | oculta (la apagaron)
+function estado(promo, hoy = hoyCR()) {
+  if (!promo.activa) return 'oculta';
+  if (promo.inicio && promo.inicio > hoy) return 'programada';
+  if (promo.fin && promo.fin < hoy) return 'vencida';
+  return 'visible';
+}
+const visible = (promo, hoy) => estado(promo, hoy) === 'visible';
+
+const textoVigencia = (promo) => (promo.fin ? `Vigente hasta el ${fechaLarga(promo.fin)}` : '');
+
+// --- WhatsApp -------------------------------------------------------------------
+// 8 dígitos = Costa Rica (se le antepone 506); si no, se toma como número internacional completo.
+function numeroWhatsapp(telefono) {
+  const t = v.normalizarTelefono(telefono);
+  return t.length === 8 ? `506${t}` : t;
+}
+
+function armarMensaje(plantilla, { vendedor, negocio, promocion, vigencia }) {
+  const valores = { '{vendedor}': vendedor || '', '{negocio}': negocio || '', '{promocion}': promocion || '', '{vigencia}': vigencia || '' };
+  const base = String(plantilla || MENSAJE_PREDETERMINADO);
+  // Oraciones con {negocio} o {promocion} vacíos se quitan (ej. "Le escribo de ." no tiene sentido).
+  const oraciones = base.split(/(?<=[.!?])\s+/).filter((o) => !['{negocio}', '{promocion}'].some((e) => o.includes(e) && !valores[e]));
+  let texto = oraciones.join(' ');
+  for (const e of ETIQUETAS) texto = texto.split(e).join(valores[e]);
+  return texto.replace(/\s+([.,!?»)])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
+const urlWhatsapp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+
+// --- Validación -----------------------------------------------------------------
+function fechaPromo(valor, campo) {
+  if (valor === null || valor === '' || valor === undefined) return null;
+  const f = String(valor).trim();
+  const d = new Date(`${f}T00:00:00Z`);
+  if (!FECHA_RE.test(f) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== f) {
+    throw new HttpError(400, `La fecha "${campo}" no es válida.`);
+  }
+  return f;
+}
+
+function booleano(valor, campo) {
+  if (typeof valor !== 'boolean') throw new HttpError(400, `"${campo}" debe ser sí o no.`);
+  return valor;
+}
+
+// Plantilla de mensaje: solo se aceptan las etiquetas conocidas, para que no salga "{algo}" al cliente.
+function plantilla(valor, campo) {
+  const t = v.texto(valor, campo, { max: 500 });
+  if (!t) return null;
+  const desconocida = (t.match(/\{[^}]*\}/g) || []).find((e) => !ETIQUETAS.includes(e));
+  if (desconocida) throw new HttpError(400, `"${desconocida}" no se reconoce. Use ${ETIQUETAS.join(', ')}.`);
+  return t;
+}
+
+// Datos de una promoción del cuerpo de la petición. parcial = edición (solo lo que vino).
+function datosPromo(cuerpo, { parcial = false } = {}) {
+  const d = {};
+  const vino = (k) => k in cuerpo;
+  if (!parcial || vino('titulo')) d.titulo = v.texto(cuerpo.titulo, 'título', { requerido: true, max: 80 });
+  if (!parcial || vino('descripcion')) d.descripcion = v.texto(cuerpo.descripcion, 'descripción', { max: 800 });
+  if (!parcial || vino('inicio')) d.inicio = fechaPromo(cuerpo.inicio, 'desde');
+  if (!parcial || vino('fin')) d.fin = fechaPromo(cuerpo.fin, 'hasta');
+  if (vino('activa')) d.activa = booleano(cuerpo.activa, 'visible');
+  if (!parcial || vino('mensaje')) d.mensaje = plantilla(cuerpo.mensaje, 'mensaje de WhatsApp');
+  return d;
+}
+
+function revisarFechas(promo) {
+  if (promo.inicio && promo.fin && promo.fin < promo.inicio) {
+    throw new HttpError(400, 'La fecha "hasta" no puede ser antes de la fecha "desde".');
+  }
+}
+
+function datosVendedor(cuerpo, { parcial = false } = {}) {
+  const d = {};
+  const vino = (k) => k in cuerpo;
+  if (!parcial || vino('nombre')) d.nombre = v.texto(cuerpo.nombre, 'nombre', { requerido: true, max: 60 });
+  if (!parcial || vino('zona')) d.zona = v.texto(cuerpo.zona, 'zona o ruta', { max: 40 });
+  if (!parcial || vino('telefono')) d.telefono = v.telefono(cuerpo.telefono);
+  if (vino('activo')) d.activo = booleano(cuerpo.activo, 'activo');
+  return d;
+}
+
+// Ajustes de la página. promos_activas solo lo cambia el operador (lo decide quien llama).
+function datosAjustes(cuerpo, { operador = false } = {}) {
+  const d = {};
+  const vino = (k) => k in cuerpo;
+  if (vino('promos_titulo')) d.promos_titulo = v.texto(cuerpo.promos_titulo, 'título de la página', { max: 60 });
+  if (vino('promos_subtitulo')) d.promos_subtitulo = v.texto(cuerpo.promos_subtitulo, 'subtítulo', { max: 120 });
+  if (vino('promos_whatsapp')) {
+    d.promos_whatsapp = cuerpo.promos_whatsapp === null || cuerpo.promos_whatsapp === '' ? null : v.telefono(cuerpo.promos_whatsapp);
+  }
+  if (vino('promos_mensaje')) d.promos_mensaje = plantilla(cuerpo.promos_mensaje, 'mensaje de WhatsApp');
+  if (vino('promos_activas')) {
+    if (!operador) throw new HttpError(403, 'Solo Nanotap puede activar o desactivar las promociones.');
+    d.promos_activas = booleano(cuerpo.promos_activas, 'promociones activas');
+  }
+  return d;
+}
+
+const origen = (valor) => (ORIGENES.includes(valor) ? valor : 'enlace');
+const visitante = (valor) => (typeof valor === 'string' && VISITANTE_RE.test(valor) ? valor : null);
+const codigoValido = (valor) => typeof valor === 'string' && CODIGO_RE.test(valor);
+const nuevoCodigo = () => crypto.randomBytes(4).toString('hex');
+
+// --- Archivos (Supabase Storage, bucket público "promos") ---------------------------
+let bucketListo = false;
+async function asegurarBucket() {
+  if (bucketListo) return;
+  const { error } = await supabase.storage.createBucket(BUCKET, { public: true, fileSizeLimit: '20MB' });
+  if (error && !/already exists|duplicate/i.test(error.message)) throw errorDb(error, 'crear bucket de promociones');
+  bucketListo = true;
+}
+
+const esPdf = (buffer) => Buffer.isBuffer(buffer) && buffer.subarray(0, 5).toString('latin1') === '%PDF-';
+
+// Guarda una foto (se achica a 1600 px y pasa a JPG) o un PDF tal cual, y devuelve su URL pública.
+// Cada subida usa un nombre nuevo para que nadie vea la versión anterior desde su caché.
+async function guardarArchivo(negocioId, nombre, buffer, tipo) {
+  let archivo = buffer;
+  let contentType = 'application/pdf';
+  let extension = 'pdf';
+  if (tipo === 'pdf') {
+    if (!esPdf(buffer)) throw new HttpError(415, 'El archivo no es un PDF válido.');
+    if (buffer.length > MAX_PDF) throw new HttpError(413, 'El PDF pesa más de 15 MB. Comprímalo e intente de nuevo.');
+  } else {
+    try {
+      archivo = await estampas.normalizarFoto(buffer);
+    } catch {
+      throw new HttpError(415, 'El archivo no es una imagen válida. Use JPG, PNG o WebP.');
+    }
+    contentType = 'image/jpeg';
+    extension = 'jpg';
+  }
+  await asegurarBucket();
+  const ruta = `${negocioId}/${nombre}-${Date.now()}.${extension}`;
+  const { error } = await supabase.storage.from(BUCKET).upload(ruta, archivo, { contentType });
+  if (error) throw errorDb(error, 'subir archivo de promoción');
+  log.info('archivo de promoción subido', { negocio_id: negocioId, operacion: 'subir_promo', tipo, bytes: archivo.length });
+  return supabase.storage.from(BUCKET).getPublicUrl(ruta).data.publicUrl;
+}
+
+// --- Análisis -----------------------------------------------------------------------
+const PERIODOS = { '7d': 7, '30d': 30, '90d': 90 };
+
+// Desde el inicio del día (hora de Costa Rica) de hace N-1 días hasta ahora, y el período anterior igual de largo.
+function rango(periodo, ahora = new Date()) {
+  const dias = PERIODOS[periodo] || 30;
+  const hoy = hoyCR(ahora);
+  const inicioHoy = new Date(`${hoy}T00:00:00-06:00`);
+  const desde = new Date(inicioHoy.getTime() - (dias - 1) * 86400000);
+  const anteriorDesde = new Date(desde.getTime() - dias * 86400000);
+  return { dias, desde, hasta: ahora, anteriorDesde, anteriorHasta: desde };
+}
+
+async function analisis(negocioId, periodo) {
+  const r = rango(periodo);
+  const llamar = async (desde, hasta) => {
+    const { data, error } = await supabase.rpc('analisis_promos', {
+      p_negocio_id: negocioId, p_desde: desde.toISOString(), p_hasta: hasta.toISOString(),
+    });
+    if (error) throw errorDb(error, 'análisis de promociones');
+    return data;
+  };
+  const [actual, anterior] = await Promise.all([llamar(r.desde, r.hasta), llamar(r.anteriorDesde, r.anteriorHasta)]);
+  return {
+    periodo: Object.keys(PERIODOS).find((k) => PERIODOS[k] === r.dias),
+    desde: r.desde.toISOString(),
+    ...actual,
+    anterior: { visitas: anterior.visitas, visitantes: anterior.visitantes, pedidos: anterior.pedidos },
+  };
+}
+
+module.exports = {
+  BUCKET, MAX_PROMOS, MAX_VENDEDORES, MENSAJE_PREDETERMINADO, ETIQUETAS, PERIODOS,
+  hoyCR, fechaLarga, estado, visible, textoVigencia, numeroWhatsapp, armarMensaje, urlWhatsapp,
+  datosPromo, revisarFechas, datosVendedor, datosAjustes, origen, visitante, codigoValido, nuevoCodigo,
+  esPdf, guardarArchivo, rango, analisis,
+};
