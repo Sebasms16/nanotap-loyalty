@@ -610,3 +610,37 @@ test('puntos para empresas: anular compras, importar compras y clientes', async 
   const an = (await db.query(`select analisis_negocio($1, now() - interval '1 day', now() + interval '1 minute') r`, [n])).rows[0].r;
   assert.deepEqual(an.staff.map((s) => [s.usuario, s.sellos, s.monto]), [['carlos', 1, 70000]]);
 });
+
+test('tarjetas NFC: código único, toques por día y por tarjeta, y se borran con la tarjeta', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug) values ('Local NFC', 'local-nfc') returning id`)).rows[0].id;
+  const nueva = async (codigo, nombre, tipo = 'resenas') => (await db.query(
+    `insert into tarjetas_nfc (negocio_id, codigo, nombre, destino_tipo, destino, contrasena) values ($1, $2, $3, $4, 'https://g.page/r/x/review', 'ABCD2345') returning id`,
+    [n, codigo, nombre, tipo])).rows[0].id;
+  const t1 = await nueva('abcdef', 'Mostrador');
+  const t2 = await nueva('ghjkmn', 'Mesa 1', 'instagram');
+  await assert.rejects(nueva('abcdef', 'Repetida'), /duplicate|unique/);
+  await assert.rejects(db.query(`insert into tarjetas_nfc (negocio_id, codigo, nombre, destino_tipo) values ($1, 'pqrstu', 'X', 'tiktok')`, [n]), /check/);
+
+  const toque = (t, tipo, cuando = null) => db.query(
+    `insert into tarjetas_nfc_toques (tarjeta_id, negocio_id, destino_tipo, creado_en) values ($1, $2, $3, coalesce($4::timestamptz, now()))`, [t, n, tipo, cuando]);
+  await toque(t1, 'resenas');
+  await toque(t1, 'resenas');
+  await toque(t2, 'instagram');
+  await toque(t1, 'resenas', new Date(Date.now() - 60 * 86400000).toISOString()); // fuera del período, sí en el total
+
+  const r = (await db.query(`select resumen_tarjetas_nfc($1, now() - interval '30 days') r`, [n])).rows[0].r;
+  assert.equal(r.toques, 3);
+  assert.deepEqual(r.por_destino, { resenas: 2, instagram: 1 });
+  assert.equal(r.por_dia.reduce((s, d) => s + d.toques, 0), 3);
+  assert.ok(r.por_dia.length >= 30);
+  const uno = r.por_tarjeta.find((x) => x.tarjeta_id === t1);
+  assert.deepEqual([uno.periodo, uno.total], [2, 3]);
+  assert.ok(uno.ultimo);
+
+  // Otro negocio no ve estos toques; al borrar la tarjeta se van sus toques.
+  assert.equal((await db.query(`select resumen_tarjetas_nfc($1, now() - interval '30 days') r`, [negocioB])).rows[0].r.toques, 0);
+  await db.query(`delete from tarjetas_nfc where id = $1`, [t1]);
+  assert.equal((await db.query(`select count(*)::int c from tarjetas_nfc_toques where tarjeta_id = $1`, [t1])).rows[0].c, 0);
+  await db.query(`delete from negocios where id = $1`, [n]);
+  assert.equal((await db.query(`select count(*)::int c from tarjetas_nfc where negocio_id = $1`, [n])).rows[0].c, 0);
+});

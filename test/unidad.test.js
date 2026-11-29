@@ -1075,3 +1075,42 @@ test('importar clientes: revisa el archivo antes de tocar la base de datos', () 
   assert.throws(() => imp.revisarClientes({ slug: 'distri' }, 'Correo\nx@x.com\n'), /teléfono y nombre/);
   assert.throws(() => imp.revisarClientes({ slug: 'distri' }, 'Telefono,Nombre\n'), /no tiene filas/);
 });
+
+test('tarjetas NFC: códigos, contraseñas, destinos y a dónde redirige', () => {
+  const nfc = require('../src/services/tarjetasNfc.service');
+  const codigo = nfc.nuevoCodigo();
+  assert.match(codigo, /^[a-hj-km-np-z2-9]{6}$/);
+  assert.ok(nfc.codigoValido(codigo));
+  assert.ok(!nfc.codigoValido('abc1l0'));
+  assert.ok(!nfc.codigoValido('../etc'));
+  assert.match(nfc.nuevaContrasena(), /^[A-HJ-KM-NP-Z2-9]{8}$/);
+  assert.equal(nfc.enlace('ab3k9x'), 'https://loyalty.test/t/ab3k9x');
+
+  for (const entrada of ['@mi.negocio', 'mi.negocio', 'https://www.instagram.com/mi.negocio/?hl=es', 'instagram.com/mi.negocio']) {
+    assert.equal(nfc.usuarioInstagram(entrada), 'mi.negocio', entrada);
+  }
+  assert.throws(() => nfc.usuarioInstagram('@con espacio'), /Instagram/);
+
+  assert.deepEqual(nfc.validarDestino({ destino_tipo: 'resenas', destino: 'https://g.page/r/abc/review' }), { destino: 'https://g.page/r/abc/review', destino_extra: null });
+  assert.throws(() => nfc.validarDestino({ destino_tipo: 'resenas', destino: 'http://g.page/r/abc' }), /https/);
+  assert.throws(() => nfc.validarDestino({ destino_tipo: 'resenas', destino: '' }), /reseñas/);
+  assert.throws(() => nfc.validarDestino({ destino_tipo: 'otro' }), /a dónde/);
+  assert.deepEqual(nfc.validarDestino({ destino_tipo: 'whatsapp', destino: '8888-7777', destino_extra: 'Hola' }), { destino: '88887777', destino_extra: 'Hola' });
+  assert.deepEqual(nfc.validarDestino({ destino_tipo: 'promos', destino: 'x', destino_extra: 'aaaa1111' }), { destino: null, destino_extra: 'aaaa1111' });
+  assert.throws(() => nfc.validarDestino({ destino_tipo: 'promos', destino_extra: 'nope' }), /vendedor/);
+  assert.deepEqual(nfc.validarDestino({ destino_tipo: 'lealtad', destino: 'x', destino_extra: 'y' }), { destino: null, destino_extra: null });
+
+  const negocio = { slug: 'celicsa' };
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'resenas', destino: 'https://g.page/r/abc/review' }, negocio), 'https://g.page/r/abc/review');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'instagram', destino: 'mi.negocio' }, negocio), 'https://www.instagram.com/mi.negocio/');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'whatsapp', destino: '88887777', destino_extra: 'Hola, ¿precios?' }, negocio), 'https://wa.me/50688887777?text=Hola%2C%20%C2%BFprecios%3F');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'whatsapp', destino: '88887777', destino_extra: null }, negocio), 'https://wa.me/50688887777');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'promos', destino_extra: 'aaaa1111' }, negocio), 'https://loyalty.test/celicsa/promos?o=nfc&v=aaaa1111');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'promos', destino_extra: null }, negocio), 'https://loyalty.test/celicsa/promos?o=nfc');
+  assert.equal(nfc.destinoUrl({ destino_tipo: 'lealtad' }, negocio), 'https://loyalty.test/celicsa/inscripcion');
+
+  assert.throws(() => nfc.datosTarjeta({ nombre: '' }), /nombre/);
+  assert.deepEqual(nfc.datosTarjeta({ activa: false }, { parcial: true }), { activa: false });
+  // "t" quedó reservado: ningún negocio puede usarlo como slug (lo usan las tarjetas).
+  assert.throws(() => v.slug('t'), /slug/);
+});

@@ -8,6 +8,7 @@ const log = require('./utils/logger');
 const { HttpError } = require('./utils/errores');
 const { slug: validarSlug } = require('./utils/validacion');
 const appleWallet = require('./services/appleWallet.service');
+const { limitePromos } = require('./middlewares/limites.middleware');
 const walletSync = require('./services/walletSync.service');
 
 const app = express();
@@ -71,6 +72,7 @@ app.use('/api/staff', require('./routes/staff.routes'));
 app.use('/api/operador', require('./routes/operador.routes'));
 app.use('/api/promos', require('./routes/promos.routes'));
 app.use('/api/puntos', require('./routes/puntos.routes'));
+app.use('/api/nfc', require('./routes/tarjetasNfc.routes').router);
 app.use('/api/wallet/apple', require('./routes/wallet.apple.routes'));
 app.use('/api/wallet/google', require('./routes/wallet.google.routes'));
 app.use('/img', require('./routes/imagenes.routes'));
@@ -97,6 +99,8 @@ app.get('/:slug/inscripcion', paginaNegocio('inscripcion.html'));
 app.get('/:slug/consulta', paginaNegocio('consulta.html'));
 app.get('/:slug/privacidad', paginaNegocio('privacidad.html'));
 app.get('/:slug/promos', paginaNegocio('promos.html'));
+// Tarjeta NFC: el enlace grabado en la tarjeta redirige al destino que se elige en el panel.
+app.get('/t/:codigo', limitePromos, require('./routes/tarjetasNfc.routes').redirigir);
 app.get('/:slug/staff', (req, res) => res.redirect(`/staff/?negocio=${encodeURIComponent(req.params.slug)}`));
 app.get('/:slug', (req, res, next) => {
   try { validarSlug(req.params.slug); } catch { return next(); }

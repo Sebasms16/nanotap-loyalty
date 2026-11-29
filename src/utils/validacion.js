@@ -6,7 +6,7 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$/;
 // Rutas propias de la app que no pueden usarse como slug de negocio.
 const SLUGS_RESERVADOS = new Set([
-  'api', 'staff', 'operador', 'css', 'js', 'img', 'vendor', 'salud', 'privacidad', 'consulta',
+  'api', 'staff', 'operador', 'css', 'js', 'img', 'vendor', 'salud', 'privacidad', 'consulta', 't',
 ]);
 
 function esUuid(valor) {

@@ -413,6 +413,40 @@ create table if not exists importaciones (
 );
 create index if not exists idx_importaciones_negocio on importaciones(negocio_id, creado_en);
 
+-- =========================================================
+-- TARJETAS NFC CON ENLACE REDIRIGIBLE
+-- Cada tarjeta física lleva grabado un enlace corto (/t/{codigo}) que pasa por el sistema:
+-- a dónde lleva se cambia desde el panel, sin tocar la tarjeta. Cada toque queda contado.
+-- contrasena: la que se le pone a la tarjeta con una app (NFC Tools) para que nadie la reescriba;
+-- se guarda para no perderla. La ve solo el operador.
+-- =========================================================
+create table if not exists tarjetas_nfc (
+  id uuid primary key default gen_random_uuid(),
+  negocio_id uuid not null references negocios(id) on delete cascade,
+  codigo text not null unique,
+  nombre text not null,                 -- dónde está: "Mostrador", "Mesa 3", "Pulpería La Esquina"
+  destino_tipo text not null default 'resenas'
+    check (destino_tipo in ('resenas', 'instagram', 'promos', 'lealtad', 'whatsapp', 'url')),
+  destino text,                         -- URL, usuario de Instagram o teléfono, según el tipo
+  destino_extra text,                   -- WhatsApp: el mensaje; promos: el código del vendedor
+  activa boolean not null default true,
+  contrasena text,
+  notas text,
+  creado_en timestamptz not null default now(),
+  actualizado_en timestamptz not null default now()
+);
+create index if not exists idx_tarjetas_nfc_negocio on tarjetas_nfc(negocio_id, creado_en);
+
+create table if not exists tarjetas_nfc_toques (
+  id bigint generated always as identity primary key,
+  tarjeta_id uuid not null references tarjetas_nfc(id) on delete cascade,
+  negocio_id uuid not null references negocios(id) on delete cascade,
+  destino_tipo text,                    -- a dónde llevó ese toque (el destino puede cambiar después)
+  creado_en timestamptz not null default now()
+);
+create index if not exists idx_tarjetas_nfc_toques on tarjetas_nfc_toques(negocio_id, creado_en);
+create index if not exists idx_tarjetas_nfc_toques_tarjeta on tarjetas_nfc_toques(tarjeta_id, creado_en);
+
 create index if not exists idx_clientes_negocio on clientes(negocio_id);
 create index if not exists idx_sellos_eventos_cliente on sellos_eventos(cliente_id);
 create index if not exists idx_apple_devices_serial on apple_device_registrations(serial_number);
@@ -1426,6 +1460,36 @@ begin
 end;
 $$;
 
+-- Toques de las tarjetas NFC de un negocio desde p_desde: por día (hora de Costa Rica), por
+-- tarjeta (con su total histórico y el último toque) y por destino.
+create or replace function resumen_tarjetas_nfc(p_negocio_id uuid, p_desde timestamptz)
+returns json
+language sql
+stable
+set search_path = public
+as $$
+  with t as (
+    select *, (creado_en at time zone 'America/Costa_Rica')::date as dia
+      from tarjetas_nfc_toques where negocio_id = p_negocio_id and creado_en >= p_desde
+  )
+  select json_build_object(
+    'toques', (select count(*) from t),
+    'por_dia', (select coalesce(json_agg(json_build_object('dia', g::date, 'toques',
+                   (select count(*) from t where t.dia = g::date)) order by g), '[]'::json)
+                  from generate_series((p_desde at time zone 'America/Costa_Rica')::date,
+                                       (now() at time zone 'America/Costa_Rica')::date, interval '1 day') g),
+    'por_tarjeta', (select coalesce(json_agg(json_build_object(
+                       'tarjeta_id', x.id, 'periodo', x.periodo, 'total', x.total, 'ultimo', x.ultimo)), '[]'::json)
+                      from (select tn.id,
+                                   (select count(*) from t where t.tarjeta_id = tn.id) periodo,
+                                   (select count(*) from tarjetas_nfc_toques q where q.tarjeta_id = tn.id) total,
+                                   (select max(creado_en) from tarjetas_nfc_toques q where q.tarjeta_id = tn.id) ultimo
+                              from tarjetas_nfc tn where tn.negocio_id = p_negocio_id) x),
+    'por_destino', (select coalesce(json_object_agg(destino_tipo, n), '{}'::json)
+                      from (select coalesce(destino_tipo, 'url') destino_tipo, count(*) n from t group by 1) d)
+  );
+$$;
+
 -- =========================================================
 -- SEGURIDAD
 -- RLS sin políticas = la anon/authenticated key de Supabase no puede leer ni
@@ -1446,6 +1510,8 @@ alter table promos enable row level security;
 alter table vendedores enable row level security;
 alter table promos_eventos enable row level security;
 alter table importaciones enable row level security;
+alter table tarjetas_nfc enable row level security;
+alter table tarjetas_nfc_toques enable row level security;
 
 -- Las funciones no deben poder llamarse vía /rpc con la anon key.
 revoke execute on function crear_notificacion(uuid, uuid, text, text, timestamptz, integer) from public;
@@ -1454,6 +1520,7 @@ revoke execute on function analisis_promos(uuid, timestamptz, timestamptz) from 
 revoke execute on function anular_compra(uuid, uuid, uuid, text) from public;
 revoke execute on function importar_compras(uuid, jsonb, uuid) from public;
 revoke execute on function importar_clientes(uuid, jsonb) from public;
+revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from public;
 revoke execute on function sumar_sello(uuid, uuid, uuid) from public;
 revoke execute on function sumar_parada(uuid, uuid, uuid) from public;
 revoke execute on function resumen_ruta(uuid) from public;
@@ -1492,6 +1559,7 @@ begin
     revoke execute on function anular_compra(uuid, uuid, uuid, text) from anon, authenticated;
     revoke execute on function importar_compras(uuid, jsonb, uuid) from anon, authenticated;
     revoke execute on function importar_clientes(uuid, jsonb) from anon, authenticated;
+    revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from anon, authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function sumar_sello(uuid, uuid, uuid) to service_role;
@@ -1514,6 +1582,7 @@ begin
     grant execute on function anular_compra(uuid, uuid, uuid, text) to service_role;
     grant execute on function importar_compras(uuid, jsonb, uuid) to service_role;
     grant execute on function importar_clientes(uuid, jsonb) to service_role;
+    grant execute on function resumen_tarjetas_nfc(uuid, timestamptz) to service_role;
   end if;
 end;
 $$;

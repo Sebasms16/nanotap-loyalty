@@ -1254,6 +1254,9 @@
     $('#promos-detalle').open = false;
     $('#importar-negocio').replaceChildren();
     importarDe = null;
+    $('#nfc-negocio').replaceChildren();
+    nfcDe = null;
+    $('#nfc-detalle').open = false;
     $('#importar-detalle').open = false;
     $('#importar-detalle').hidden = !['puntos', 'cashback'].includes(n.tipo_programa);
     $('#detalle').hidden = false;
@@ -1278,6 +1281,14 @@
     if (!$('#importar-detalle').open || !seleccionado || importarDe === seleccionado.id) return;
     importarDe = seleccionado.id;
     window.NT.importarAdmin.montar($('#importar-negocio'), { negocioId: seleccionado.id, token, programa: seleccionado.tipo_programa, alNoAutorizado: salir });
+  });
+
+  // Tarjetas NFC: se cargan al desplegarlas.
+  let nfcDe = null;
+  $('#nfc-detalle').addEventListener('toggle', () => {
+    if (!$('#nfc-detalle').open || !seleccionado || nfcDe === seleccionado.id) return;
+    nfcDe = seleccionado.id;
+    window.NT.nfcAdmin.montar($('#nfc-negocio'), { negocioId: seleccionado.id, token, alNoAutorizado: salir });
   });
 
   // Promociones: también se cargan recién al desplegarlas.

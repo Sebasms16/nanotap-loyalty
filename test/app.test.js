@@ -370,3 +370,15 @@ test('puntos para empresas: importar y anular exigen sesión', async () => {
   const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
   assert.equal((await pedir('/api/puntos/no-uuid/importaciones', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
 });
+
+test('tarjetas NFC: un enlace mal formado muestra "no está activa"; la administración es solo del operador', async () => {
+  const r = await pedir('/t/no-vale');
+  assert.equal(r.status, 404);
+  assert.match(await r.text(), /no está activa/);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal((await pedir(`/api/nfc/${id}`)).status, 401);
+  assert.equal((await pedir(`/api/nfc/${id}/tarjetas`, json({ nombre: 'Mostrador', destino_tipo: 'lealtad' }))).status, 401);
+  const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
+  assert.equal((await pedir('/api/nfc/no-uuid', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
+});
