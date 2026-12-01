@@ -382,3 +382,9 @@ test('tarjetas NFC: un enlace mal formado muestra "no está activa"; la administ
   const { token } = await (await pedir('/api/operador/login', json({ password: 'operador-prueba' }))).json();
   assert.equal((await pedir('/api/nfc/no-uuid', { headers: { Authorization: `Bearer ${token}` } })).status, 404);
 });
+
+test('quitar estampas, puntos o saldo exige sesión de staff', async () => {
+  const cliente = '22222222-2222-4222-8222-222222222222';
+  assert.equal((await pedir(`/api/clientes/${cliente}/quitar`, json({ cantidad: 1, motivo: 'error' }))).status, 401);
+  assert.equal((await pedir('/api/clientes/no-uuid/quitar', json({ cantidad: 1, motivo: 'error' }))).status, 401);
+});

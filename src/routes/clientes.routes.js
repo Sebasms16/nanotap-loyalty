@@ -146,6 +146,18 @@ router.post('/:id/compras/:evento/anular', requiereStaff, async (req, res) => {
   res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
 });
 
+// Quitar estampas, puntos o saldo (o, en la ruta, la estampa de un puesto) por un error.
+// Solo el administrador del negocio; el motivo queda en el historial.
+router.post('/:id/quitar', requiereStaff, async (req, res) => {
+  if (!v.esUuid(req.params.id)) throw new HttpError(404, 'Cliente no encontrado.');
+  if (req.staff.rol !== 'administrador') throw new HttpError(403, 'Solo el administrador del negocio puede quitar estampas, puntos o saldo.');
+  const motivo = v.texto(req.body.motivo, 'motivo', { requerido: true, max: 200 });
+  const parada = req.body.parada === undefined || req.body.parada === null ? null : v.texto(req.body.parada, 'puesto', { max: 20 });
+  const cantidad = parada ? null : v.entero(req.body.cantidad, 'cantidad', { min: 1, max: 100000000 });
+  const r = await sellos.quitar(req.params.id, req.staff, { cantidad, motivo, parada });
+  res.json({ ...r, cliente: (await clienteParaStaff(req.params.id, req.staff)).vista });
+});
+
 // Entrega de un premio sorpresa pendiente del cliente.
 router.post('/:id/sorpresas/:sorpresa/entregar', requiereStaff, async (req, res) => {
   if (!v.esUuid(req.params.id) || !v.esUuid(req.params.sorpresa)) throw new HttpError(404, 'No se encontró ese premio sorpresa.');

@@ -43,6 +43,10 @@ const ERRORES_SQL = {
   compra_no_encontrada: [404, 'No se encontró esa compra.'],
   compra_ya_anulada: [409, 'Esa compra ya estaba anulada.'],
   puntos_ya_usados: [409, 'El cliente ya usó parte de los puntos de esa compra: no se puede anular sin dejarlo en negativo.'],
+  // Quitar (ajuste manual)
+  cantidad_invalida: [400, 'Escriba cuánto quiere quitar.'],
+  saldo_insuficiente_para_quitar: [409, 'El cliente no tiene tanto: no se puede quitar más de lo que lleva.'],
+  parada_no_visitada: [409, 'El cliente no tiene la estampa de ese puesto.'],
 };
 
 // parametros: lo que identifica sobre qué se actúa (por defecto, el cliente).
@@ -97,6 +101,10 @@ module.exports = {
   // Devolución o error: resta lo que dio la compra y libera la factura (solo el administrador; lo revisa la ruta).
   anularCompra: (clienteId, staff, eventoId, motivo) => ejecutar('anular_compra', 'anular_compra', clienteId, staff, { p_motivo: motivo }, {
     p_evento_id: eventoId,
+  }),
+  // Ajuste manual del administrador (lo revisa la ruta): quita una cantidad o, en la ruta, un puesto.
+  quitar: (clienteId, staff, { cantidad, motivo, parada }) => ejecutar('quitar_saldo', 'quitar', clienteId, staff, {
+    p_cantidad: cantidad ?? null, p_motivo: motivo, p_parada: parada ?? null,
   }),
   entregarSorpresa: (clienteId, staff, sorpresaId) => ejecutar('entregar_sorpresa', 'entregar_sorpresa', clienteId, staff, {}, {
     p_sorpresa_id: sorpresaId,

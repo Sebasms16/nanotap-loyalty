@@ -381,8 +381,55 @@
     $('#nivel').hidden = true;
   }
 
+  // --- Quitar (solo el administrador) -------------------------------------------
+  // Para corregir un error: quita estampas, puntos o saldo, o en la ruta la estampa de un puesto.
+  function pintarQuitar() {
+    const caja = $('#bloque-quitar');
+    const hay = cliente.ruta ? cliente.ruta.visitadas.length > 0
+      : cliente.cashback ? cliente.cashback.saldo > 0
+        : cliente.puntos ? cliente.puntos.puntos > 0 : cliente.sellos_actuales > 0;
+    caja.hidden = rol !== 'administrador' || !hay;
+    if (caja.hidden) return caja.replaceChildren();
+    const que = cliente.ruta ? 'una estampa de la ruta' : cliente.cashback ? 'saldo' : cliente.puntos ? 'puntos' : 'estampas';
+    const abrir = el('button', { class: 'enlace-boton', type: 'button' }, `Quitar ${que}…`);
+    caja.replaceChildren(abrir);
+    abrir.addEventListener('click', () => {
+      const motivo = el('input', { type: 'text', maxlength: 200, placeholder: 'Motivo (ej. se sumó de más)', 'aria-label': 'Motivo' });
+      let control;
+      if (cliente.ruta) {
+        control = el('select', { 'aria-label': 'Puesto' }, ...cliente.ruta.visitadas.map((p) => el('option', { value: p.id }, p.nombre)));
+      } else {
+        const max = cliente.cashback ? cliente.cashback.saldo : cliente.puntos ? cliente.puntos.puntos : cliente.sellos_actuales;
+        control = el('input', { type: 'number', min: 1, max, value: 1, inputmode: 'numeric', 'aria-label': 'Cantidad', style: 'max-width:7rem' });
+      }
+      const etiqueta = cliente.ruta ? 'Puesto' : cliente.cashback ? 'Saldo a quitar (₡)' : cliente.puntos ? 'Puntos a quitar' : 'Estampas a quitar';
+      const confirmar = el('button', { class: 'boton chico peligro', type: 'button' }, 'Quitar');
+      confirmar.addEventListener('click', async () => {
+        if (!motivo.value.trim()) return toast('Escriba el motivo.', 'error');
+        const cuerpo = { motivo: motivo.value.trim() };
+        if (cliente.ruta) cuerpo.parada = control.value;
+        else cuerpo.cantidad = leerMonto(control.value);
+        if (!cliente.ruta && !cuerpo.cantidad) return toast('Escriba cuánto quiere quitar.', 'error');
+        confirmar.disabled = true;
+        try {
+          const r = await llamar(`/api/clientes/${cliente.id}/quitar`, { metodo: 'POST', cuerpo });
+          toast('Listo: se quitó y quedó anotado con el motivo', 'exito');
+          actualizar(r);
+        } catch (e) {
+          toast(e.message, 'error');
+          confirmar.disabled = false;
+        }
+      });
+      caja.replaceChildren(el('div', { class: 'quitar-form' },
+        el('label', {}, etiqueta), control, motivo,
+        el('div', { class: 'fila' }, confirmar, el('button', { class: 'boton chico secundario', type: 'button', onclick: pintarQuitar }, 'Cancelar'))));
+      motivo.focus();
+    });
+  }
+
   function pintarSellos(nuevaSorpresa = null) {
     pintarSorpresas(nuevaSorpresa);
+    pintarQuitar();
     if (cliente.ruta) return pintarRuta();
     mensaje($('#aviso-ruta'), '');
     if (cliente.puntos) return pintarPuntos();

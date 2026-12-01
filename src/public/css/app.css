@@ -597,3 +597,8 @@ body.sin-scroll { overflow: hidden; }
 .nfc-pasos[open] summary { margin-bottom: 0.5rem; }
 .nfc-pasos ol { margin: 0 0 0.5rem; padding-left: 1.2rem; font-size: 0.92rem; }
 .nfc-pasos li { margin-bottom: 0.3rem; }
+
+/* Quitar estampas, puntos o saldo (administrador) */
+#bloque-quitar { margin-top: 0.75rem; }
+.quitar-form { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.75rem; border: 1px dashed var(--borde); border-radius: 12px; }
+.quitar-form label { font-weight: 600; font-size: 0.9rem; }

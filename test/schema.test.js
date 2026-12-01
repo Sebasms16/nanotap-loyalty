@@ -644,3 +644,53 @@ test('tarjetas NFC: código único, toques por día y por tarjeta, y se borran c
   await db.query(`delete from negocios where id = $1`, [n]);
   assert.equal((await db.query(`select count(*)::int c from tarjetas_nfc where negocio_id = $1`, [n])).rows[0].c, 0);
 });
+
+test('quitar estampas, puntos, saldo o un puesto de la ruta: con motivo, sin negativos y fuera del análisis', async () => {
+  const neg = async (slug, tipo) => (await db.query(
+    `insert into negocios (nombre, slug, tipo_programa, sellos_para_premio) values ($1, $1, $2, 5) returning id`, [slug, tipo])).rows[0].id;
+  const cli = async (n, tel) => (await db.query(
+    `insert into clientes (negocio_id, nombre, telefono, correo, codigo_qr, acepto_terminos) values ($1, 'X', $2, 'x@x.com', $3, true) returning id`,
+    [n, tel, `QUI-2026-${tel}`])).rows[0].id;
+  const quitar = (c, n, cantidad, motivo = 'Se sumó de más', parada = null) =>
+    db.query(`select quitar_saldo($1, $2, null, $3, $4, $5) r`, [c, n, cantidad, motivo, parada]).then((r) => r.rows[0].r);
+
+  // Estampas: quita, no deja negativo y la sorpresa que queda fuera deja de dibujarse.
+  const ne = await neg('quitar-estampas', 'estampas');
+  const ce = await cli(ne, '70000001');
+  await db.query(`update clientes set sellos_actuales = 4, sorpresa_estampa = 4 where id = $1`, [ce]);
+  await assert.rejects(quitar(ce, ne, 1, '  '), /motivo_requerido/);
+  await assert.rejects(quitar(ce, ne, 5), /saldo_insuficiente_para_quitar/);
+  await assert.rejects(quitar(ce, ne, 0), /cantidad_invalida/);
+  await assert.rejects(quitar(ce, negocioA, 1), /cliente_de_otro_negocio/);
+  const r1 = await quitar(ce, ne, 2);
+  assert.equal(r1.sellos_actuales, 2);
+  assert.equal((await db.query(`select sorpresa_estampa from clientes where id = $1`, [ce])).rows[0].sorpresa_estampa, null);
+  const ajuste = (await db.query(`select tipo, cantidad, motivo from sellos_eventos where cliente_id = $1`, [ce])).rows;
+  assert.deepEqual(ajuste, [{ tipo: 'ajuste', cantidad: -2, motivo: 'Se sumó de más' }]);
+
+  // Puntos y cashback: se resta del saldo.
+  const np = await neg('quitar-puntos', 'puntos');
+  const cp = await cli(np, '70000002');
+  await db.query(`update clientes set puntos = 120 where id = $1`, [cp]);
+  assert.equal((await quitar(cp, np, 20)).puntos_actuales, 100);
+  await assert.rejects(quitar(cp, np, 101), /saldo_insuficiente_para_quitar/);
+  const nc = await neg('quitar-cashback', 'cashback');
+  const cc = await cli(nc, '70000003');
+  await db.query(`update clientes set puntos = 5000 where id = $1`, [cc]);
+  assert.equal((await quitar(cc, nc, 1500)).puntos_actuales, 3500);
+
+  // Ruta: se quita la estampa de un puesto y las demás conservan su orden.
+  const nr = (await db.query(`insert into negocios (nombre, slug, tipo_programa, sellos_para_premio, ruta_paradas)
+    values ('Ruta Q', 'ruta-q', 'ruta', 3, '[{"id":"aaaaaaa1","nombre":"A"},{"id":"bbbbbbb2","nombre":"B"},{"id":"ccccccc3","nombre":"C"}]') returning id`)).rows[0].id;
+  const cr = await cli(nr, '70000004');
+  await db.query(`update clientes set ruta_visitas = '["ccccccc3","aaaaaaa1","bbbbbbb2"]', sellos_actuales = 3 where id = $1`, [cr]);
+  await assert.rejects(quitar(cr, nr, null, 'x', 'zzzzzzz9'), /parada_no_visitada/);
+  const rr = await quitar(cr, nr, null, 'Estampa equivocada', 'aaaaaaa1');
+  assert.equal(rr.sellos_actuales, 2);
+  assert.deepEqual((await db.query(`select ruta_visitas from clientes where id = $1`, [cr])).rows[0].ruta_visitas, ['ccccccc3', 'bbbbbbb2']);
+
+  // Los ajustes no son visitas en el análisis.
+  const an = (await db.query(`select analisis_negocio($1, now() - interval '1 day', now() + interval '1 minute') r`, [ne])).rows[0].r;
+  assert.equal(an.resumen.sellos, 0);
+  assert.equal(an.resumen.clientes_activos, 0);
+});

@@ -229,7 +229,7 @@ create table if not exists sellos_eventos (
   cliente_id uuid not null references clientes(id) on delete cascade,
   staff_id uuid references staff(id) on delete set null,
   -- reinicio: volvió a cero por inactividad; puntos / canje_puntos: programa de puntos
-  tipo text not null check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion')),
+  tipo text not null check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion', 'ajuste')),
   creado_en timestamptz not null default now(),
   cantidad integer,  -- puntos sumados (+) o gastados (-)
   monto integer,     -- monto de la compra en colones
@@ -238,7 +238,7 @@ create table if not exists sellos_eventos (
 );
 alter table sellos_eventos drop constraint if exists sellos_eventos_tipo_check;
 alter table sellos_eventos add constraint sellos_eventos_tipo_check
-  check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion'));
+  check (tipo in ('sello', 'canje', 'reinicio', 'puntos', 'canje_puntos', 'anulacion', 'ajuste'));
 alter table sellos_eventos add column if not exists cantidad integer;
 alter table sellos_eventos add column if not exists monto integer;
 alter table sellos_eventos add column if not exists factura text;
@@ -1004,7 +1004,7 @@ with
   ev as (select e.id, e.cliente_id, e.staff_id, e.creado_en, e.monto,
                 case e.tipo when 'puntos' then 'sello' when 'canje_puntos' then 'canje' else e.tipo end as tipo
            from sellos_eventos e join cli c on c.id = e.cliente_id
-          where e.tipo not in ('reinicio', 'anulacion') and e.anulado_en is null),
+          where e.tipo not in ('reinicio', 'anulacion', 'ajuste') and e.anulado_en is null),
   ev_p as (select * from ev where creado_en >= p_desde and creado_en < p_hasta),
   ev_a as (select * from ev where creado_en >= p_desde - (p_hasta - p_desde) and creado_en < p_desde),
   activos as (
@@ -1133,7 +1133,7 @@ with
   ev as (select e.id, e.cliente_id, e.staff_id, e.creado_en, c.negocio_id,
                 case e.tipo when 'puntos' then 'sello' when 'canje_puntos' then 'canje' else e.tipo end as tipo
            from sellos_eventos e join clientes c on c.id = e.cliente_id
-          where e.tipo not in ('reinicio', 'anulacion') and e.anulado_en is null),
+          where e.tipo not in ('reinicio', 'anulacion', 'ajuste') and e.anulado_en is null),
   ev_p as (select * from ev where creado_en >= p_desde and creado_en < p_hasta),
   ev_a as (select * from ev where creado_en >= p_desde - (p_hasta - p_desde) and creado_en < p_desde)
 select json_build_object(
@@ -1491,6 +1491,62 @@ as $$
 $$;
 
 -- =========================================================
+-- QUITAR ESTAMPAS, PUNTOS O SALDO (ajuste manual del administrador)
+-- Para corregir un error (ej. se sumó de más). Con estampas, puntos o cashback se quita una
+-- cantidad; en la ruta, la estampa de un puesto (p_parada). Nunca deja el saldo en negativo.
+-- Queda un evento 'ajuste' con la cantidad restada, el motivo y quién lo hizo.
+-- =========================================================
+create or replace function quitar_saldo(
+  p_cliente_id uuid, p_negocio_id uuid, p_staff_id uuid, p_cantidad integer, p_motivo text, p_parada text default null
+)
+returns json
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_c clientes%rowtype;
+  v_tipo text;
+  v_motivo text := nullif(trim(coalesce(p_motivo, '')), '');
+begin
+  if v_motivo is null then raise exception 'motivo_requerido'; end if;
+  select * into v_c from clientes where id = p_cliente_id for update;
+  if not found then raise exception 'cliente_no_encontrado'; end if;
+  if v_c.negocio_id <> p_negocio_id then raise exception 'cliente_de_otro_negocio'; end if;
+  select tipo_programa into v_tipo from negocios where id = p_negocio_id;
+
+  if v_tipo = 'ruta' then
+    if p_parada is null or not (v_c.ruta_visitas ? p_parada) then raise exception 'parada_no_visitada'; end if;
+    update clientes
+       set ruta_visitas = (select coalesce(jsonb_agg(x order by o), '[]'::jsonb)
+                             from jsonb_array_elements_text(v_c.ruta_visitas) with ordinality as e(x, o) where x <> p_parada),
+           sellos_actuales = greatest(sellos_actuales - 1, 0)
+     where id = p_cliente_id returning * into v_c;
+    insert into sellos_eventos (cliente_id, staff_id, tipo, cantidad, motivo, parada)
+    values (p_cliente_id, p_staff_id, 'ajuste', -1, v_motivo, p_parada);
+  else
+    if p_cantidad is null or p_cantidad < 1 or p_cantidad > 100000000 then raise exception 'cantidad_invalida'; end if;
+    if v_tipo in ('puntos', 'cashback') then
+      if v_c.puntos < p_cantidad then raise exception 'saldo_insuficiente_para_quitar'; end if;
+      update clientes set puntos = puntos - p_cantidad where id = p_cliente_id returning * into v_c;
+    else
+      if v_c.sellos_actuales < p_cantidad then raise exception 'saldo_insuficiente_para_quitar'; end if;
+      -- Si la estampa sorpresa queda fuera de la tarjeta, deja de dibujarse.
+      update clientes
+         set sellos_actuales = sellos_actuales - p_cantidad,
+             sorpresa_estampa = case when sorpresa_estampa > sellos_actuales - p_cantidad then null else sorpresa_estampa end
+       where id = p_cliente_id returning * into v_c;
+    end if;
+    insert into sellos_eventos (cliente_id, staff_id, tipo, cantidad, motivo)
+    values (p_cliente_id, p_staff_id, 'ajuste', -p_cantidad, v_motivo);
+  end if;
+  update wallet_passes set ultima_actualizacion = now() where cliente_id = p_cliente_id;
+
+  return json_build_object('sellos_actuales', v_c.sellos_actuales, 'puntos_actuales', v_c.puntos,
+                           'premios_canjeados', v_c.premios_canjeados, 'quitado', coalesce(p_cantidad, 1));
+end;
+$$;
+
+-- =========================================================
 -- SEGURIDAD
 -- RLS sin políticas = la anon/authenticated key de Supabase no puede leer ni
 -- escribir nada. El backend usa la service_role, que ignora RLS.
@@ -1521,6 +1577,7 @@ revoke execute on function anular_compra(uuid, uuid, uuid, text) from public;
 revoke execute on function importar_compras(uuid, jsonb, uuid) from public;
 revoke execute on function importar_clientes(uuid, jsonb) from public;
 revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from public;
+revoke execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) from public;
 revoke execute on function sumar_sello(uuid, uuid, uuid) from public;
 revoke execute on function sumar_parada(uuid, uuid, uuid) from public;
 revoke execute on function resumen_ruta(uuid) from public;
@@ -1560,6 +1617,7 @@ begin
     revoke execute on function importar_compras(uuid, jsonb, uuid) from anon, authenticated;
     revoke execute on function importar_clientes(uuid, jsonb) from anon, authenticated;
     revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from anon, authenticated;
+    revoke execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) from anon, authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function sumar_sello(uuid, uuid, uuid) to service_role;
@@ -1583,6 +1641,7 @@ begin
     grant execute on function importar_compras(uuid, jsonb, uuid) to service_role;
     grant execute on function importar_clientes(uuid, jsonb) to service_role;
     grant execute on function resumen_tarjetas_nfc(uuid, timestamptz) to service_role;
+    grant execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) to service_role;
   end if;
 end;
 $$;
