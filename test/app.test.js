@@ -388,3 +388,10 @@ test('quitar estampas, puntos o saldo exige sesión de staff', async () => {
   assert.equal((await pedir(`/api/clientes/${cliente}/quitar`, json({ cantidad: 1, motivo: 'error' }))).status, 401);
   assert.equal((await pedir('/api/clientes/no-uuid/quitar', json({ cantidad: 1, motivo: 'error' }))).status, 401);
 });
+
+test('promociones: las categorías se administran con sesión', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal((await pedir(`/api/promos/admin/${id}/categorias`, json({ nombre: 'Cervezas' }))).status, 401);
+  assert.equal((await pedir(`/api/promos/admin/${id}/categorias-orden`, json({ ids: [] }))).status, 401);
+  assert.equal((await pedir(`/api/promos/admin/${id}/categorias/${id}`, { method: 'DELETE' })).status, 401);
+});

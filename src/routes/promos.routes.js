@@ -16,7 +16,8 @@ const router = express.Router();
 
 const CAMPOS_NEGOCIO = 'id, slug, nombre, activo, logo_url, color_primario, color_secundario, promos_activas, '
   + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url';
-const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, creado_en, actualizado_en';
+const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, categoria_id, creado_en, actualizado_en';
+const CAMPOS_CATEGORIA = 'id, nombre, orden';
 const CAMPOS_VENDEDOR = 'id, nombre, zona, telefono, codigo, activo, orden, creado_en';
 
 async function negocioPorSlug(slug) {
@@ -41,7 +42,7 @@ async function registrar(evento) {
 
 const promoPublica = (p) => ({
   id: p.id, titulo: p.titulo, descripcion: p.descripcion, imagen_url: p.imagen_url, pdf_url: p.pdf_url,
-  fin: p.fin, vigencia: promos.textoVigencia(p),
+  fin: p.fin, vigencia: promos.textoVigencia(p), categoria_id: p.categoria_id,
 });
 
 // ---------------------------------------------------------------------------
@@ -52,9 +53,10 @@ const promoPublica = (p) => ({
 router.get('/p/:slug', limitePromos, async (req, res) => {
   const negocio = await negocioPorSlug(req.params.slug);
   const hoy = promos.hoyCR();
-  const [lista, vendedores] = await Promise.all([
+  const [lista, vendedores, categorias] = await Promise.all([
     listar('promos', CAMPOS_PROMO, negocio.id),
     listar('vendedores', CAMPOS_VENDEDOR, negocio.id),
+    listar('promos_categorias', CAMPOS_CATEGORIA, negocio.id),
   ]);
   const activos = vendedores.filter((x) => x.activo);
   const deTarjeta = promos.codigoValido(req.query.v) ? activos.find((x) => x.codigo === req.query.v) : null;
@@ -82,6 +84,8 @@ router.get('/p/:slug', limitePromos, async (req, res) => {
       con_numero_general: Boolean(negocio.promos_whatsapp),
     },
     promos: lista.filter((p) => promos.visible(p, hoy)).map(promoPublica),
+    // Solo las categorías que tienen alguna promoción visible.
+    categorias: categorias.filter((c) => lista.some((p) => p.categoria_id === c.id && promos.visible(p, hoy))),
     // Sin el teléfono: el número se usa recién al pedir (y así cada pedido queda registrado).
     vendedores: activos.map((x) => ({ id: x.id, nombre: x.nombre, zona: x.zona })),
     vendedor_de_tarjeta: deTarjeta?.id || null,
@@ -97,6 +101,16 @@ router.post('/p/:slug/vista', limitePromos, async (req, res) => {
   if (error) throw errorDb(error, 'leer promoción');
   if (!promo) throw new HttpError(404, 'Promoción no encontrada.');
   await registrar({ negocio_id: negocio.id, tipo: 'vista', promo_id: promo.id, promo_titulo: promo.titulo, visitante: promos.visitante(req.body.visitante) });
+  res.json({ ok: true });
+});
+
+// Lo que el cliente buscó (sin datos personales): para ver qué buscan y no encuentran.
+router.post('/p/:slug/busqueda', limitePromos, async (req, res) => {
+  const negocio = await negocioPorSlug(req.params.slug);
+  const termino = promos.terminoBusqueda(req.body.termino);
+  if (termino) {
+    await registrar({ negocio_id: negocio.id, tipo: 'busqueda', termino, visitante: promos.visitante(req.body.visitante) });
+  }
   res.json({ ok: true });
 });
 
@@ -166,9 +180,10 @@ function ajustesDe(n) {
 // Todo lo que muestra el panel: ajustes, promociones (con su estado y sus números de 30 días) y vendedores.
 router.get('/admin/:id', admin, async (req, res) => {
   const n = req.negocio;
-  const [lista, vendedores, numeros] = await Promise.all([
+  const [lista, vendedores, categorias, numeros] = await Promise.all([
     listar('promos', CAMPOS_PROMO, n.id),
     listar('vendedores', CAMPOS_VENDEDOR, n.id),
+    listar('promos_categorias', CAMPOS_CATEGORIA, n.id),
     promos.analisis(n.id, '30d'),
   ]);
   const hoy = promos.hoyCR();
@@ -181,6 +196,7 @@ router.get('/admin/:id', admin, async (req, res) => {
     etiquetas: promos.ETIQUETAS,
     promos: lista.map((p) => ({ ...p, estado: promos.estado(p, hoy), vistas_30d: dePromo.get(p.id)?.vistas || 0, pedidos_30d: dePromo.get(p.id)?.pedidos || 0 })),
     vendedores: vendedores.map((x) => ({ ...x, pedidos_30d: deVendedor.get(x.id)?.pedidos || 0, visitas_30d: deVendedor.get(x.id)?.visitas || 0 })),
+    categorias: categorias.map((c) => ({ ...c, promos: lista.filter((p) => p.categoria_id === c.id).length })),
   });
 });
 
@@ -217,9 +233,17 @@ async function promoDelNegocio(req) {
 }
 const conEstado = (p) => ({ ...p, estado: promos.estado(p) });
 
+async function revisarCategoria(negocioId, categoriaId) {
+  if (!categoriaId) return;
+  const { data, error } = await supabase.from('promos_categorias').select('id').eq('id', categoriaId).eq('negocio_id', negocioId).maybeSingle();
+  if (error) throw errorDb(error, 'leer categoría');
+  if (!data) throw new HttpError(400, 'Esa categoría ya no existe. Recargue la página.');
+}
+
 router.post('/admin/:id/promos', admin, async (req, res) => {
   const datos = promos.datosPromo(req.body);
   promos.revisarFechas(datos);
+  await revisarCategoria(req.negocio.id, datos.categoria_id);
   const lista = await listar('promos', 'id, orden', req.negocio.id);
   if (lista.length >= promos.MAX_PROMOS) throw new HttpError(409, `Puede tener hasta ${promos.MAX_PROMOS} promociones. Borre las que ya vencieron.`);
   // Las nuevas van primero.
@@ -235,6 +259,7 @@ router.patch('/admin/:id/promos/:promo', admin, async (req, res) => {
   const datos = promos.datosPromo(req.body, { parcial: true });
   if (!Object.keys(datos).length) throw new HttpError(400, 'No hay cambios para guardar.');
   promos.revisarFechas({ ...actual, ...datos });
+  if ('categoria_id' in datos) await revisarCategoria(req.negocio.id, datos.categoria_id);
   const { data, error } = await supabase.from('promos').update({ ...datos, actualizado_en: new Date().toISOString() })
     .eq('id', actual.id).select(CAMPOS_PROMO).single();
   if (error) throw errorDb(error, 'editar promoción');
@@ -281,6 +306,62 @@ router.post('/admin/:id/promos-orden', admin, async (req, res) => {
   for (const [i, id] of ids.entries()) {
     const { error } = await supabase.from('promos').update({ orden: i }).eq('id', id).eq('negocio_id', req.negocio.id);
     if (error) throw errorDb(error, 'ordenar promociones');
+  }
+  res.json({ ok: true });
+});
+
+// --- Categorías -----------------------------------------------------------------
+const nombreRepetido = (error) => error.code === '23505';
+
+router.post('/admin/:id/categorias', admin, async (req, res) => {
+  const nombre = promos.nombreCategoria(req.body.nombre);
+  const lista = await listar('promos_categorias', 'id, orden', req.negocio.id);
+  if (lista.length >= promos.MAX_CATEGORIAS) throw new HttpError(409, `Puede tener hasta ${promos.MAX_CATEGORIAS} categorías.`);
+  const orden = lista.length ? Math.max(...lista.map((c) => c.orden)) + 1 : 0;
+  const { data, error } = await supabase.from('promos_categorias').insert({ negocio_id: req.negocio.id, nombre, orden }).select(CAMPOS_CATEGORIA).single();
+  if (error) {
+    if (nombreRepetido(error)) throw new HttpError(409, `Ya existe la categoría «${nombre}».`);
+    throw errorDb(error, 'crear categoría');
+  }
+  res.status(201).json({ categoria: data });
+});
+
+async function categoriaDelNegocio(req) {
+  if (!v.esUuid(req.params.categoria)) throw new HttpError(404, 'Categoría no encontrada.');
+  const { data, error } = await supabase.from('promos_categorias').select(CAMPOS_CATEGORIA).eq('id', req.params.categoria).eq('negocio_id', req.negocio.id).maybeSingle();
+  if (error) throw errorDb(error, 'leer categoría');
+  if (!data) throw new HttpError(404, 'Categoría no encontrada.');
+  return data;
+}
+
+router.patch('/admin/:id/categorias/:categoria', admin, async (req, res) => {
+  const actual = await categoriaDelNegocio(req);
+  const nombre = promos.nombreCategoria(req.body.nombre);
+  const { data, error } = await supabase.from('promos_categorias').update({ nombre }).eq('id', actual.id).select(CAMPOS_CATEGORIA).single();
+  if (error) {
+    if (nombreRepetido(error)) throw new HttpError(409, `Ya existe la categoría «${nombre}».`);
+    throw errorDb(error, 'renombrar categoría');
+  }
+  res.json({ categoria: data });
+});
+
+// Borra la categoría; sus promociones quedan sin categoría (no se borran).
+router.delete('/admin/:id/categorias/:categoria', admin, async (req, res) => {
+  const actual = await categoriaDelNegocio(req);
+  const { error } = await supabase.from('promos_categorias').delete().eq('id', actual.id);
+  if (error) throw errorDb(error, 'borrar categoría');
+  res.json({ ok: true });
+});
+
+router.post('/admin/:id/categorias-orden', admin, async (req, res) => {
+  const ids = Array.isArray(req.body.ids) ? req.body.ids : [];
+  const propias = new Set((await listar('promos_categorias', 'id', req.negocio.id)).map((c) => c.id));
+  if (ids.length !== propias.size || new Set(ids).size !== ids.length || !ids.every((id) => propias.has(id))) {
+    throw new HttpError(400, 'La lista de categorías cambió. Recargue la página e intente de nuevo.');
+  }
+  for (const [i, id] of ids.entries()) {
+    const { error } = await supabase.from('promos_categorias').update({ orden: i }).eq('id', id).eq('negocio_id', req.negocio.id);
+    if (error) throw errorDb(error, 'ordenar categorías');
   }
   res.json({ ok: true });
 });

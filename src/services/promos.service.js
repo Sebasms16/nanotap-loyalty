@@ -15,6 +15,7 @@ const { HttpError, errorDb } = require('../utils/errores');
 const BUCKET = 'promos';
 const MAX_PROMOS = 60;
 const MAX_VENDEDORES = 100;
+const MAX_CATEGORIAS = 30;
 const MAX_PDF = 15 * 1024 * 1024;
 const ORIGENES = ['nfc', 'qr', 'enlace'];
 const CODIGO_RE = /^[0-9a-f]{8}$/;
@@ -101,7 +102,20 @@ function datosPromo(cuerpo, { parcial = false } = {}) {
   if (!parcial || vino('fin')) d.fin = fechaPromo(cuerpo.fin, 'hasta');
   if (vino('activa')) d.activa = booleano(cuerpo.activa, 'visible');
   if (!parcial || vino('mensaje')) d.mensaje = plantilla(cuerpo.mensaje, 'mensaje de WhatsApp');
+  if (!parcial || vino('categoria_id')) {
+    const c = cuerpo.categoria_id;
+    if (c !== null && c !== undefined && c !== '' && !v.esUuid(c)) throw new HttpError(400, 'Esa categoría no es válida.');
+    d.categoria_id = c || null; // que sea de este negocio lo revisa la ruta
+  }
   return d;
+}
+
+const nombreCategoria = (valor) => v.texto(valor, 'nombre de la categoría', { requerido: true, max: 30 });
+
+// Lo que el cliente escribió en el buscador (se guarda para ver qué buscan). null = no se anota.
+function terminoBusqueda(valor) {
+  const t = typeof valor === 'string' ? valor.trim().replace(/\s+/g, ' ') : '';
+  return t.length >= 2 && t.length <= 60 ? t : null;
 }
 
 function revisarFechas(promo) {
@@ -211,7 +225,7 @@ async function analisis(negocioId, periodo) {
 }
 
 module.exports = {
-  BUCKET, MAX_PROMOS, MAX_VENDEDORES, MENSAJE_PREDETERMINADO, ETIQUETAS, PERIODOS,
+  BUCKET, MAX_PROMOS, MAX_VENDEDORES, MAX_CATEGORIAS, nombreCategoria, terminoBusqueda, MENSAJE_PREDETERMINADO, ETIQUETAS, PERIODOS,
   hoyCR, fechaLarga, estado, visible, textoVigencia, numeroWhatsapp, armarMensaje, urlWhatsapp,
   datosPromo, revisarFechas, datosVendedor, datosAjustes, origen, visitante, codigoValido, nuevoCodigo,
   esPdf, guardarArchivo, rango, analisis,

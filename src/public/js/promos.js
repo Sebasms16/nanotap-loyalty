@@ -37,12 +37,71 @@
       $('#portada').style.backgroundImage = `url("${n.portada_url.replace(/"/g, '%22')}")`;
       $('#portada').classList.add('con-foto');
     }
-    $('#grid').replaceChildren(...datos.promos.map((p) => el('button', {
-      class: 'promos-tarjeta', type: 'button', onclick: () => abrir(p, true),
-    }, arte(p, 'chica'), el('span', { class: 'promos-tarjeta-titulo' }, p.titulo),
-    p.vigencia ? el('span', { class: 'promos-tarjeta-vigencia' }, p.vigencia) : null)));
+    // Con 2 o más promociones aparece el buscador; con categorías, sus botones.
+    $('#filtros').hidden = datos.promos.length < 2;
+    $('#chips').hidden = !datos.categorias.length;
     $('#vacio').hidden = datos.promos.length > 0;
+    pintarChips();
+    pintarGrid();
   }
+
+  // --- Buscador y categorías ---------------------------------------------------------
+  // Sin tildes ni mayúsculas: "cafe" encuentra "Café".
+  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  let texto = '';
+  let categoria = null; // null = todas
+  const nombreCategoria = (id) => datos.categorias.find((c) => c.id === id)?.nombre || null;
+
+  function pintarChips() {
+    const chip = (id, nombre) => el('button', {
+      class: `promos-chip${categoria === id ? ' activo' : ''}`, type: 'button', 'aria-pressed': categoria === id ? 'true' : 'false',
+      onclick: () => { categoria = id; pintarChips(); pintarGrid(); },
+    }, nombre);
+    $('#chips').replaceChildren(chip(null, 'Todas'), ...datos.categorias.map((c) => chip(c.id, c.nombre)));
+  }
+
+  function pintarGrid() {
+    const palabras = normalizar(texto).split(/\s+/).filter(Boolean);
+    const lista = datos.promos.filter((p) => {
+      if (categoria && p.categoria_id !== categoria) return false;
+      const donde = normalizar([p.titulo, p.descripcion, nombreCategoria(p.categoria_id)].join(' '));
+      return palabras.every((w) => donde.includes(w));
+    });
+    $('#grid').replaceChildren(...lista.map((p) => el('button', {
+      class: 'promos-tarjeta', type: 'button', onclick: () => abrir(p, true),
+    }, arte(p, 'chica'),
+    nombreCategoria(p.categoria_id) ? el('span', { class: 'promos-tarjeta-categoria' }, nombreCategoria(p.categoria_id)) : null,
+    el('span', { class: 'promos-tarjeta-titulo' }, p.titulo),
+    p.vigencia ? el('span', { class: 'promos-tarjeta-vigencia' }, p.vigencia) : null)));
+    const filtrando = Boolean(palabras.length || categoria);
+    $('#sin-resultados').hidden = !(filtrando && !lista.length && datos.promos.length);
+    $('#sin-resultados-texto').textContent = texto.trim()
+      ? `No encontramos promociones con «${texto.trim()}»${categoria ? ` en ${nombreCategoria(categoria)}` : ''}.`
+      : 'No hay promociones en esta categoría.';
+  }
+
+  // Lo buscado se anota (sin datos personales) cuando la persona deja de escribir, una vez por término.
+  const anotados = new Set();
+  let espera = null;
+  $('#buscar').addEventListener('input', () => {
+    texto = $('#buscar').value;
+    pintarGrid();
+    clearTimeout(espera);
+    espera = setTimeout(() => {
+      const t = texto.trim().toLowerCase();
+      if (t.length < 2 || anotados.has(t)) return;
+      anotados.add(t);
+      api(`${base}/busqueda`, { metodo: 'POST', cuerpo: { termino: t, visitante } }).catch(() => {});
+    }, 1500);
+  });
+  $('#buscar').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.currentTarget.blur(); });
+  $('#ver-todas').addEventListener('click', () => {
+    texto = '';
+    categoria = null;
+    $('#buscar').value = '';
+    pintarChips();
+    pintarGrid();
+  });
 
   function mostrar(vista) {
     $('#lista').hidden = vista !== 'lista';

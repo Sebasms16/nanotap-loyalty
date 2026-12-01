@@ -694,3 +694,27 @@ test('quitar estampas, puntos, saldo o un puesto de la ruta: con motivo, sin neg
   assert.equal(an.resumen.sellos, 0);
   assert.equal(an.resumen.clientes_activos, 0);
 });
+
+test('promociones: categorías (sin repetir nombre, al borrarla las promos quedan sin categoría) y lo más buscado', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug, promos_activas) values ('Distri Cat', 'distri-cat', true) returning id`)).rows[0].id;
+  const cat = async (nombre, orden) => (await db.query(`insert into promos_categorias (negocio_id, nombre, orden) values ($1, $2, $3) returning id`, [n, nombre, orden])).rows[0].id;
+  const cervezas = await cat('Cervezas', 0);
+  await cat('Combos', 1);
+  // El nombre no se repite en el negocio (sin importar mayúsculas), pero otro negocio sí puede usarlo.
+  await assert.rejects(cat('cervezas', 2), /duplicate|unique/);
+  await db.query(`insert into promos_categorias (negocio_id, nombre) values ($1, 'Cervezas')`, [negocioB]);
+
+  const p = (await db.query(`insert into promos (negocio_id, titulo, categoria_id) values ($1, '2x1', $2) returning id`, [n, cervezas])).rows[0].id;
+  await db.query(`delete from promos_categorias where id = $1`, [cervezas]);
+  assert.equal((await db.query(`select categoria_id from promos where id = $1`, [p])).rows[0].categoria_id, null);
+
+  // Búsquedas: se cuentan y se agrupan sin importar mayúsculas.
+  for (const t of ['Imperial', 'imperial', 'hielo', 'IMPERIAL', 'hielo', 'vino']) {
+    await db.query(`insert into promos_eventos (negocio_id, tipo, termino) values ($1, 'busqueda', $2)`, [n, t]);
+  }
+  await assert.rejects(db.query(`insert into promos_eventos (negocio_id, tipo) values ($1, 'otra')`, [n]), /check/);
+  const r = (await db.query(`select analisis_promos($1, now() - interval '1 day', now() + interval '1 minute') r`, [n])).rows[0].r;
+  assert.equal(r.busquedas, 6);
+  assert.deepEqual(r.mas_buscado, [{ termino: 'imperial', veces: 3 }, { termino: 'hielo', veces: 2 }, { termino: 'vino', veces: 1 }]);
+  assert.equal(r.visitas, 0); // las búsquedas no son visitas
+});

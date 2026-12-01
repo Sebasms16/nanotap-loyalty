@@ -363,6 +363,18 @@ create table if not exists promos (
 );
 create index if not exists idx_promos_negocio on promos(negocio_id, orden);
 
+-- Categorías de promociones (ej. Cervezas, Refrescos, Combos): el cliente filtra por ellas.
+create table if not exists promos_categorias (
+  id uuid primary key default gen_random_uuid(),
+  negocio_id uuid not null references negocios(id) on delete cascade,
+  nombre text not null,
+  orden integer not null default 0,
+  creado_en timestamptz not null default now()
+);
+create unique index if not exists idx_promos_categorias_nombre on promos_categorias(negocio_id, lower(nombre));
+-- Al borrar una categoría, sus promociones quedan sin categoría.
+alter table promos add column if not exists categoria_id uuid references promos_categorias(id) on delete set null;
+
 -- Vendedores: cada uno con su WhatsApp. codigo: va en el enlace de sus tarjetas NFC
 -- (/{slug}/promos?v=codigo), para que su cliente lo tenga ya escogido.
 create table if not exists vendedores (
@@ -385,7 +397,7 @@ create table if not exists vendedores (
 create table if not exists promos_eventos (
   id bigint generated always as identity primary key,
   negocio_id uuid not null references negocios(id) on delete cascade,
-  tipo text not null check (tipo in ('visita', 'vista', 'pedido')),
+  tipo text not null check (tipo in ('visita', 'vista', 'pedido', 'busqueda')),
   promo_id uuid references promos(id) on delete set null,
   promo_titulo text,
   vendedor_id uuid references vendedores(id) on delete set null,
@@ -396,6 +408,10 @@ create table if not exists promos_eventos (
   creado_en timestamptz not null default now()
 );
 create index if not exists idx_promos_eventos_negocio on promos_eventos(negocio_id, creado_en);
+-- busqueda: lo que el cliente escribió en el buscador (termino), para ver qué buscan.
+alter table promos_eventos drop constraint if exists promos_eventos_tipo_check;
+alter table promos_eventos add constraint promos_eventos_tipo_check check (tipo in ('visita', 'vista', 'pedido', 'busqueda'));
+alter table promos_eventos add column if not exists termino text;
 
 -- Archivos importados (compras o clientes): quién, cuándo y qué pasó con cada fila.
 create table if not exists importaciones (
@@ -1301,6 +1317,11 @@ as $$
                           count(*) filter (where tipo = 'pedido') as pedidos
                      from ev where tipo in ('vista', 'pedido') and promo_titulo is not null
                     group by promo_id, case when promo_id is null then promo_titulo end) t),
+    'busquedas', (select count(*) from ev where tipo = 'busqueda'),
+    'mas_buscado', (select coalesce(json_agg(t order by t.veces desc, t.termino), '[]'::json) from (
+                   select lower(termino) as termino, count(*) as veces
+                     from ev where tipo = 'busqueda' and termino is not null
+                    group by 1 order by 2 desc, 1 limit 15) t),
     'por_vendedor', (select coalesce(json_agg(t order by t.pedidos desc, t.visitas desc), '[]'::json) from (
                    select vendedor_id, max(vendedor_nombre) as nombre,
                           count(*) filter (where tipo = 'pedido') as pedidos,
@@ -1565,6 +1586,7 @@ alter table notificaciones enable row level security;
 alter table promos enable row level security;
 alter table vendedores enable row level security;
 alter table promos_eventos enable row level security;
+alter table promos_categorias enable row level security;
 alter table importaciones enable row level security;
 alter table tarjetas_nfc enable row level security;
 alter table tarjetas_nfc_toques enable row level security;

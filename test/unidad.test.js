@@ -1114,3 +1114,20 @@ test('tarjetas NFC: códigos, contraseñas, destinos y a dónde redirige', () =>
   // "t" quedó reservado: ningún negocio puede usarlo como slug (lo usan las tarjetas).
   assert.throws(() => v.slug('t'), /slug/);
 });
+
+test('promociones: categoría de la promoción, nombre de categoría y término de búsqueda', () => {
+  const promos = require('../src/services/promos.service');
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal(promos.datosPromo({ titulo: 'X', categoria_id: id }).categoria_id, id);
+  assert.equal(promos.datosPromo({ titulo: 'X', categoria_id: '' }).categoria_id, null);
+  assert.equal(promos.datosPromo({ titulo: 'X' }).categoria_id, null);
+  assert.throws(() => promos.datosPromo({ titulo: 'X', categoria_id: 'cervezas' }), /categoría/);
+  assert.ok(!('categoria_id' in promos.datosPromo({ activa: true }, { parcial: true })));
+  assert.equal(promos.nombreCategoria('  Cervezas '), 'Cervezas');
+  assert.throws(() => promos.nombreCategoria(''), /categoría/);
+  assert.throws(() => promos.nombreCategoria('x'.repeat(31)), /largo/);
+  assert.equal(promos.terminoBusqueda('  cerveza   imperial '), 'cerveza imperial');
+  assert.equal(promos.terminoBusqueda('a'), null);
+  assert.equal(promos.terminoBusqueda('x'.repeat(61)), null);
+  assert.equal(promos.terminoBusqueda(42), null);
+});

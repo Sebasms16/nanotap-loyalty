@@ -19,6 +19,7 @@
   const vigencia = (p) => (p.inicio || p.fin ? `${p.inicio ? fechaCorta(p.inicio) : 'Ya'} → ${p.fin ? fechaCorta(p.fin) : 'sin fin'}` : 'Siempre');
   const iniciales = (nombre) => nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
   const telefonoBonito = (t) => (t.length === 8 ? `${t.slice(0, 4)}-${t.slice(4)}` : `+${t}`);
+  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const cambio = (actual, anterior) => {
     if (!anterior) return actual ? 'nuevo' : '';
     const p = Math.round(((actual - anterior) / anterior) * 100);
@@ -31,6 +32,9 @@
     let pestana = 'promos';
     let periodo = '30d';
     let paginaHistorial = 1;
+    let filtroTexto = ''; // filtro de la lista de promociones del panel
+    let filtroCategoria = ''; // '' = todas, 'sin' = sin categoría
+    const nombreCategoria = (id) => estado.categorias.find((c) => c.id === id)?.nombre || null;
 
     async function llamar(ruta, opciones = {}) {
       try {
@@ -146,6 +150,8 @@
       const fin = el('input', { type: 'date', value: p?.fin || '' });
       const foto = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
       const pdf = el('input', { type: 'file', accept: 'application/pdf' });
+      const categoria = el('select', {}, el('option', { value: '' }, 'Sin categoría'),
+        ...estado.categorias.map((c) => el('option', { value: c.id, selected: p?.categoria_id === c.id }, c.nombre)));
       const propio = el('textarea', { rows: 2, maxlength: 500, placeholder: estado.ajustes.promos_mensaje || estado.mensaje_predeterminado });
       propio.value = p?.mensaje || '';
       const err = el('div', { class: 'mensaje error', hidden: true });
@@ -162,7 +168,8 @@
       }, `Quitar ${texto.toLowerCase()}`);
 
       const form = el('form', { class: 'pa-form', novalidate: true },
-        el('div', { class: 'fila' }, campo('Título', titulo), campo('Desde (opcional)', inicio), campo('Hasta (opcional)', fin)),
+        el('div', { class: 'fila' }, campo('Título', titulo), campo('Categoría', categoria, estado.categorias.length ? null : 'Créelas abajo, en «Categorías».')),
+        el('div', { class: 'fila' }, campo('Desde (opcional)', inicio), campo('Hasta (opcional)', fin)),
         campo('Descripción (opcional)', descripcion),
         el('div', { class: 'fila' },
           campo(p?.imagen_url ? 'Cambiar la foto' : 'Foto', foto, 'JPG, PNG o WebP. Se ve en la lista y en grande al abrirla.'),
@@ -184,7 +191,7 @@
         }
         guardar.disabled = true;
         try {
-          const datos = { titulo: titulo.value, descripcion: descripcion.value, inicio: inicio.value || null, fin: fin.value || null, mensaje: propio.value };
+          const datos = { titulo: titulo.value, descripcion: descripcion.value, inicio: inicio.value || null, fin: fin.value || null, mensaje: propio.value, categoria_id: categoria.value || null };
           const r = p ? await llamar(`/promos/${p.id}`, { metodo: 'PATCH', cuerpo: datos })
             : await llamar('/promos', { metodo: 'POST', cuerpo: datos });
           const problemas = [];
@@ -235,7 +242,7 @@
       const fila = el('div', { class: 'pa-promo' });
       const editar = () => fila.replaceChildren(formularioPromo(p, () => fila.replaceWith(filaPromo(p, i))));
       const ver = el('div', { class: 'pa-promo-info' },
-        el('b', {}, p.titulo),
+        el('b', {}, p.titulo, nombreCategoria(p.categoria_id) ? el('span', { class: 'pa-categoria' }, nombreCategoria(p.categoria_id)) : null),
         el('span', { class: 'suave' }, `${vigencia(p)} · ${p.pdf_url ? (p.imagen_url ? 'Foto y PDF' : 'PDF') : p.imagen_url ? 'Foto' : 'Solo texto'}`));
       fila.append(mini, ver,
         el('span', { class: `pa-estado ${claseEstado}` }, textoEstado),
@@ -265,12 +272,99 @@
     function pintarPromos() {
       const nueva = el('details', { class: 'tarjeta pa-nueva', open: estado.promos.length === 0 },
         el('summary', {}, el('h3', {}, '+ Nueva promoción')), formularioPromo(null));
-      const lista = estado.promos.length ? estado.promos.map(filaPromo)
-        : [el('p', { class: 'suave' }, 'Todavía no hay promociones. Publique la primera arriba.')];
+      const contenedorLista = el('div', { class: 'pa-lista' });
+      const buscar = el('input', { type: 'search', placeholder: 'Buscar por título o descripción', value: filtroTexto, 'aria-label': 'Buscar promociones' });
+      const categoria = el('select', { 'aria-label': 'Filtrar por categoría' },
+        el('option', { value: '' }, 'Todas las categorías'),
+        ...estado.categorias.map((c) => el('option', { value: c.id, selected: filtroCategoria === c.id }, c.nombre)),
+        el('option', { value: 'sin', selected: filtroCategoria === 'sin' }, 'Sin categoría'));
+      const conteo = el('span', { class: 'suave' });
+      const filtrando = () => Boolean(filtroTexto.trim() || filtroCategoria);
+      function pintarLista() {
+        const palabras = normalizar(filtroTexto).split(/\s+/).filter(Boolean);
+        const filas = [];
+        estado.promos.forEach((p, i) => {
+          if (filtroCategoria === 'sin' ? p.categoria_id : filtroCategoria && p.categoria_id !== filtroCategoria) return;
+          const donde = normalizar(`${p.titulo} ${p.descripcion || ''}`);
+          if (!palabras.every((w) => donde.includes(w))) return;
+          filas.push(filaPromo(p, i));
+        });
+        conteo.textContent = filtrando() ? `${filas.length} de ${estado.promos.length}` : '';
+        contenedorLista.replaceChildren(...(filas.length ? filas : [el('p', { class: 'suave' },
+          estado.promos.length ? 'Ninguna promoción coincide con el filtro.' : 'Todavía no hay promociones. Publique la primera arriba.')]));
+      }
+      buscar.addEventListener('input', () => { filtroTexto = buscar.value; pintarLista(); });
+      categoria.addEventListener('change', () => { filtroCategoria = categoria.value; pintarLista(); });
+      pintarLista();
       cuerpo.replaceChildren(nueva, el('div', { class: 'tarjeta' },
         el('h3', {}, 'Promociones'),
         el('p', { class: 'suave' }, 'Se muestran en este orden. Con fechas, aparecen y se ocultan solas (hora de Costa Rica). Las cifras son de los últimos 30 días.'),
-        el('div', { class: 'pa-lista' }, ...lista)));
+        estado.promos.length > 1 ? el('div', { class: 'fila pa-filtro' }, buscar, categoria, conteo) : null,
+        contenedorLista),
+      tarjetaCategorias());
+    }
+
+    // --- Categorías ---------------------------------------------------------------------
+    function tarjetaCategorias() {
+      const nombre = el('input', { type: 'text', maxlength: 30, placeholder: 'Ej. Cervezas, Refrescos, Combos' });
+      const err = el('div', { class: 'mensaje error', hidden: true });
+      const agregar = el('button', { class: 'boton', type: 'submit' }, 'Agregar');
+      const form = el('form', { class: 'fila', novalidate: true, style: 'align-items:flex-end' }, el('div', { class: 'campo', style: 'margin:0' }, el('label', {}, 'Nueva categoría'), nombre), agregar);
+      form.addEventListener('submit', async (evento) => {
+        evento.preventDefault();
+        mensaje(err, '');
+        agregar.disabled = true;
+        try {
+          await llamar('/categorias', { metodo: 'POST', cuerpo: { nombre: nombre.value } });
+          toast('Categoría agregada', 'exito');
+          await cargar();
+        } catch (e) {
+          mensaje(err, e.message);
+          agregar.disabled = false;
+        }
+      });
+      async function moverCategoria(i, paso) {
+        const ids = estado.categorias.map((c) => c.id);
+        [ids[i], ids[i + paso]] = [ids[i + paso], ids[i]];
+        try {
+          await llamar('/categorias-orden', { metodo: 'POST', cuerpo: { ids } });
+          await cargar();
+        } catch (e) { toast(e.message, 'error'); }
+      }
+      const filaCategoria = (c, i) => {
+        const nodo = el('div', { class: 'pa-cat' });
+        const renombrar = () => {
+          const campoNombre = el('input', { type: 'text', maxlength: 30, value: c.nombre, 'aria-label': 'Nombre de la categoría' });
+          const guardar = el('button', { class: 'boton chico', type: 'button' }, 'Guardar');
+          guardar.addEventListener('click', async () => {
+            try {
+              await llamar(`/categorias/${c.id}`, { metodo: 'PATCH', cuerpo: { nombre: campoNombre.value } });
+              toast('Nombre guardado', 'exito');
+              await cargar();
+            } catch (e) { toast(e.message, 'error'); }
+          });
+          nodo.replaceChildren(campoNombre, guardar, el('button', { class: 'boton chico secundario', type: 'button', onclick: () => nodo.replaceWith(filaCategoria(c, i)) }, 'Cancelar'));
+          campoNombre.focus();
+        };
+        nodo.append(
+          el('span', { class: 'pa-cat-nombre' }, el('b', {}, c.nombre), el('span', { class: 'suave' }, ` · ${c.promos} ${c.promos === 1 ? 'promoción' : 'promociones'}`)),
+          el('div', { class: 'pa-acciones' },
+            el('button', { class: 'boton chico secundario', type: 'button', disabled: i === 0, 'aria-label': 'Subir', onclick: () => moverCategoria(i, -1) }, '↑'),
+            el('button', { class: 'boton chico secundario', type: 'button', disabled: i === estado.categorias.length - 1, 'aria-label': 'Bajar', onclick: () => moverCategoria(i, 1) }, '↓'),
+            el('button', { class: 'boton chico secundario', type: 'button', onclick: renombrar }, 'Cambiar nombre'),
+            botonBorrar(async () => {
+              await llamar(`/categorias/${c.id}`, { metodo: 'DELETE' });
+              toast('Categoría borrada (sus promociones quedaron sin categoría)', 'exito');
+              await cargar();
+            })));
+        return nodo;
+      };
+      return el('div', { class: 'tarjeta' },
+        el('h3', {}, 'Categorías'),
+        el('p', { class: 'suave' }, 'El cliente las ve como botones para filtrar, en este orden. Solo aparecen las que tienen alguna promoción visible.'),
+        el('div', { class: 'pa-lista' }, ...(estado.categorias.length ? estado.categorias.map(filaCategoria)
+          : [el('p', { class: 'suave' }, 'Todavía no hay categorías.')])),
+        el('div', { style: 'margin-top:0.75rem' }, form), err);
     }
 
     // --- Vendedores ------------------------------------------------------------------
@@ -399,12 +493,43 @@
             ...a.por_vendedor.map((x) => ({ nombre: x.nombre, valor: x.pedidos, extra: x.visitas ? ` · ${numero.format(x.visitas)} visitas por su tarjeta` : '' })),
             ...(a.pedidos_sin_vendedor ? [{ nombre: 'Sin vendedor', valor: a.pedidos_sin_vendedor }] : []),
           ], 'Todavía no hay pedidos en este período.')),
+        el('div', { class: 'pa-dos' },
+          ranking('Pedidos por categoría', porCategoria(a.por_promo), estado.categorias.length ? 'Todavía no hay pedidos en este período.' : 'Cree categorías en la pestaña Promociones para ver esto.'),
+          masBuscado(a)),
         el('div', { class: 'tarjeta' }, el('h3', {}, '¿Cómo llegan?'),
           el('div', { class: 'pa-ranking' }, ...[['nfc', origen.nfc], ['qr', origen.qr], ['enlace', origen.enlace]].map(([k, n]) => el('div', { class: 'pa-rk' },
             el('span', { class: 'pa-rk-nombre' }, ORIGENES[k]),
             el('div', { class: 'pa-pista', 'aria-hidden': 'true' }, el('i', { style: `width:${(n / totalOrigen) * 100}%` })),
             el('span', { class: 'pa-rk-valor' }, el('b', {}, numero.format(n)), el('small', {}, ` · ${Math.round((n / totalOrigen) * 100)} %`))))),
           el('p', { class: 'suave', style: 'margin:0.75rem 0 0' }, 'Un pedido es cuando el cliente toca «Escribir por WhatsApp»: no se sabe si envió el mensaje ni si compró.')));
+    }
+
+    // Pedidos por categoría: se suman los de sus promociones (las borradas no tienen categoría).
+    function porCategoria(porPromo) {
+      if (!estado.categorias.length) return [];
+      const deLaPromo = new Map(estado.promos.map((p) => [p.id, p.categoria_id]));
+      const suma = new Map();
+      for (const p of porPromo) {
+        const nombre = nombreCategoria(deLaPromo.get(p.promo_id)) || 'Sin categoría';
+        suma.set(nombre, (suma.get(nombre) || 0) + p.pedidos);
+      }
+      return [...suma].filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1]).map(([nombre, valor]) => ({ nombre, valor }));
+    }
+
+    // Lo más buscado; se marca lo que no se parece a ninguna promoción actual (lo que buscan y no encuentran).
+    function masBuscado(a) {
+      const textos = estado.promos.map((p) => normalizar(`${p.titulo} ${p.descripcion || ''} ${nombreCategoria(p.categoria_id) || ''}`));
+      const encuentra = (t) => normalizar(t).split(/\s+/).filter(Boolean).every((w) => textos.some((x) => x.includes(w)));
+      const max = Math.max(1, ...a.mas_buscado.map((b) => b.veces));
+      return el('div', { class: 'tarjeta' }, el('h3', {}, `Lo más buscado (${numero.format(a.busquedas)} búsquedas)`),
+        a.mas_buscado.length ? el('div', { class: 'pa-ranking' }, ...a.mas_buscado.map((b) => el('div', { class: 'pa-rk' },
+          el('span', { class: 'pa-rk-nombre' }, b.termino),
+          el('div', { class: 'pa-pista', 'aria-hidden': 'true' }, el('i', { style: `width:${(b.veces / max) * 100}%` })),
+          el('span', { class: 'pa-rk-valor' }, el('b', {}, numero.format(b.veces)),
+            encuentra(b.termino) ? null : el('small', { class: 'pa-sin-resultado' }, ' · no hay promoción')))))
+          : el('p', { class: 'suave' }, 'Todavía nadie ha usado el buscador en este período.'),
+        a.mas_buscado.some((b) => !encuentra(b.termino))
+          ? el('p', { class: 'ayuda', style: 'margin:0.6rem 0 0' }, '«No hay promoción»: lo buscan y hoy no encuentran nada. Puede ser una buena promoción para publicar.') : null);
     }
 
     // --- Historial ---------------------------------------------------------------------

@@ -602,3 +602,25 @@ body.sin-scroll { overflow: hidden; }
 #bloque-quitar { margin-top: 0.75rem; }
 .quitar-form { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.75rem; border: 1px dashed var(--borde); border-radius: 12px; }
 .quitar-form label { font-weight: 600; font-size: 0.9rem; }
+
+/* Promociones: buscador y categorías */
+.promos-filtros { position: sticky; top: 4rem; z-index: 10; background: rgba(255, 255, 255, 0.97); padding: 0.75rem 1rem 0.25rem; max-width: 60rem; margin: 0 auto; }
+.promos-buscar input { width: 100%; padding: 0.7rem 0.9rem 0.7rem 2.5rem; border: 1.5px solid #e1e5ec; border-radius: 999px; font: inherit; background: #f6f7fa url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23888" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>') 0.9rem center / 1.1rem no-repeat; }
+.promos-buscar input:focus { outline: none; border-color: var(--marca); background-color: #fff; }
+.promos-chips { display: flex; gap: 0.45rem; overflow-x: auto; padding: 0.6rem 0 0.4rem; scrollbar-width: none; }
+.promos-chips::-webkit-scrollbar { display: none; }
+.promos-chip { flex: none; padding: 0.4rem 0.9rem; border: 1.5px solid #e1e5ec; border-radius: 999px; background: #fff; font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--texto); cursor: pointer; white-space: nowrap; }
+.promos-chip.activo { background: var(--marca); border-color: var(--marca); color: #fff; }
+.promos-tarjeta-categoria { padding: 0.5rem 0.7rem 0; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--marca); }
+.promos-tarjeta-categoria + .promos-tarjeta-titulo { padding-top: 0.1rem; }
+
+/* Promociones (panel): categorías y filtro */
+.pa-categoria { margin-left: 0.45rem; font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; background: color-mix(in srgb, var(--marca) 12%, white); color: var(--marca); vertical-align: middle; }
+.pa-filtro { align-items: center; margin-bottom: 0.5rem; }
+.pa-filtro input { flex: 1 1 14rem; min-width: 0; }
+.pa-filtro select { flex: 0 1 14rem; }
+.pa-cat { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; padding: 0.55rem 0; border-top: 1px solid var(--borde); }
+.pa-cat:first-child { border-top: 0; }
+.pa-cat-nombre { flex: 1 1 12rem; }
+.pa-cat > input { flex: 1 1 12rem; }
+.pa-sin-resultado { color: #b45309; font-weight: 700; }

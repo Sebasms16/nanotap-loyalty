@@ -23,7 +23,18 @@
       <div class="promos-portada" id="portada">
         <div><h1 id="titulo"></h1><p id="subtitulo"></p></div>
       </div>
+      <!-- Buscador y categorías -->
+      <div class="promos-filtros" id="filtros" hidden>
+        <div class="promos-buscar">
+          <input id="buscar" type="search" placeholder="Buscar promociones" aria-label="Buscar promociones" autocomplete="off" enterkeyhint="search">
+        </div>
+        <div class="promos-chips" id="chips" role="group" aria-label="Categorías" hidden></div>
+      </div>
       <div class="promos-grid" id="grid"></div>
+      <div class="centro promos-vacio" id="sin-resultados" hidden>
+        <p class="suave" id="sin-resultados-texto"></p>
+        <button class="boton secundario chico" id="ver-todas" type="button">Ver todas las promociones</button>
+      </div>
       <p class="suave centro promos-vacio" id="vacio" hidden>Por ahora no hay promociones. Vuelva pronto.</p>
     </section>
 
