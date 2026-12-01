@@ -1131,3 +1131,35 @@ test('promociones: categoría de la promoción, nombre de categoría y término 
   assert.equal(promos.terminoBusqueda('x'.repeat(61)), null);
   assert.equal(promos.terminoBusqueda(42), null);
 });
+
+test('clientes que son locales: cédula jurídica y el nombre del local en la tarjeta', async () => {
+  const clientes = require('../src/services/clientes.service');
+  assert.equal(clientes.cedulaJuridica('3-101-123456'), '3101123456');
+  assert.equal(clientes.cedulaJuridica('1 1111 1111'), '111111111');
+  assert.throws(() => clientes.cedulaJuridica(''), /cédula jurídica/);
+  assert.throws(() => clientes.cedulaJuridica('12345'), /10 dígitos/);
+
+  const local = { ...cliente, nombre: 'Ana', nombre_comercial: 'Pulpería La Esquina', identificacion: '3101123456', sellos_actuales: 3 };
+  // Apple: el local es el primer campo de la fila de abajo (abajo a la izquierda) y va también al reverso.
+  const pass = { serial_number: 'serial-local', auth_token: 'b'.repeat(48), ultima_actualizacion: new Date().toISOString() };
+  const json = JSON.parse(leerZip(await appleWallet.generarPass({ cliente: local, negocio, pass }))['pass.json'].toString('utf8'));
+  const fila = [...json.storeCard.secondaryFields, ...(json.storeCard.auxiliaryFields || [])];
+  assert.deepEqual(fila[0], { key: 'local', label: 'LOCAL', value: 'Pulpería La Esquina' });
+  assert.ok(fila.length <= 4);
+  assert.match(json.storeCard.backFields.find((c) => c.key === 'local_detalle').value, /Pulpería La Esquina · Cédula 3101123456/);
+  // Con premio sorpresa pendiente sigue habiendo como máximo 4 campos en esa fila.
+  const conSorpresa = JSON.parse(leerZip(await appleWallet.generarPass({ cliente: { ...local, sorpresa_pendiente: 'Café' }, negocio, pass }))['pass.json'].toString('utf8'));
+  assert.ok(conSorpresa.storeCard.secondaryFields.length + (conSorpresa.storeCard.auxiliaryFields || []).length <= 4);
+  // Sin local, la tarjeta queda como siempre.
+  const normal = JSON.parse(leerZip(await appleWallet.generarPass({ cliente, negocio, pass }))['pass.json'].toString('utf8'));
+  assert.ok(!normal.storeCard.secondaryFields.some((c) => c.key === 'local'));
+  // Google: al frente, el nombre del local en vez del de la persona.
+  assert.equal(googleWallet.construirObjeto(local, negocio).accountName, 'Pulpería La Esquina');
+  assert.equal(googleWallet.construirObjeto(cliente, negocio).accountName, 'Ana Mora');
+});
+
+test('promociones: la portada puede ir sin texto (solo la foto)', () => {
+  const promos = require('../src/services/promos.service');
+  assert.deepEqual(promos.datosAjustes({ promos_portada_texto: false }), { promos_portada_texto: false });
+  assert.throws(() => promos.datosAjustes({ promos_portada_texto: 'no' }), /portada/);
+});

@@ -36,8 +36,12 @@
     $('#form-mensaje').hidden = !estado.activas;
     $('#historial').hidden = !estado.activas || !estado.lista.length;
     if (!estado.activas) return;
-    const quedan = Math.max(0, estado.por_mes - estado.usadas_mes);
-    $('#cupo').textContent = quedan
+    // por_mes null = sin límite (ni al mes ni por día).
+    $('#limite-dia').hidden = estado.por_mes === null;
+    const quedan = estado.por_mes === null ? Infinity : Math.max(0, estado.por_mes - estado.usadas_mes);
+    $('#cupo').textContent = estado.por_mes === null
+      ? `Su negocio no tiene límite de mensajes. Lleva ${estado.usadas_mes} en ${nombreMes()}.`
+      : quedan
       ? `Le ${quedan === 1 ? 'queda 1 mensaje' : `quedan ${quedan} mensajes`} de ${estado.por_mes} en ${nombreMes()}.`
       : `Ya usó los ${estado.por_mes} mensajes de ${nombreMes()}. Puede programar uno para el mes siguiente.`;
     $('#tarjetas').textContent = estado.tarjetas.toLocaleString('es-CR');

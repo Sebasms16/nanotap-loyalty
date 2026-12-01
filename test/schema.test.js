@@ -374,29 +374,33 @@ test('mensajes a los clientes: hay que activarlos, 4 al mes, uno por día y los 
   const n = (await db.query(`insert into negocios (nombre, slug) values ('Mensajes', 'mensajes') returning id`)).rows[0].id;
   const crear = async (cuando, mensaje = 'Hola') => (await db.query(
     'select crear_notificacion($1, null, $2, $3, $4::timestamptz, 4) as r', [n, 'Título', mensaje, cuando])).rows[0].r;
-  assert.equal((await crear('2026-12-01T15:00:00Z')).error, 'no_activas');
+  assert.equal((await crear('2030-12-01T15:00:00Z')).error, 'no_activas');
   await db.query('update negocios set notificaciones_activas = true where id = $1', [n]);
 
   // Diciembre en Costa Rica (UTC-6): el 1 a las 00:30 CR es el 1 a las 06:30 UTC.
-  const primera = await crear('2026-12-01T06:30:00Z');
+  const primera = await crear('2030-12-01T06:30:00Z');
   assert.equal(primera.ok, true);
-  assert.equal((await crear('2026-12-01T20:00:00Z')).error, 'mismo_dia', 'otro el mismo día (en Costa Rica)');
-  for (const dia of ['05', '10', '20']) assert.equal((await crear(`2026-12-${dia}T15:00:00Z`)).ok, true);
-  assert.equal((await crear('2026-12-28T15:00:00Z')).error, 'tope_mes');
+  assert.equal((await crear('2030-12-01T20:00:00Z')).error, 'mismo_dia', 'otro el mismo día (en Costa Rica)');
+  for (const dia of ['05', '10', '20']) assert.equal((await crear(`2030-12-${dia}T15:00:00Z`)).ok, true);
+  assert.equal((await crear('2030-12-28T15:00:00Z')).error, 'tope_mes');
   // El 30 de noviembre a las 23:00 en Costa Rica cuenta para noviembre, no para diciembre.
-  assert.equal((await crear('2026-12-01T05:00:00Z')).ok, true);
+  assert.equal((await crear('2030-12-01T05:00:00Z')).ok, true);
   // Cancelar uno libera el cupo.
   await db.query(`update notificaciones set estado = 'cancelada' where id = $1`, [primera.id]);
-  assert.equal((await crear('2026-12-28T15:00:00Z')).ok, true);
+  assert.equal((await crear('2030-12-28T15:00:00Z')).ok, true);
 
   // El worker toma solo las que ya toca enviar, y una sola vez.
   await db.query(`update notificaciones set programada_para = now() - interval '1 minute' where id = $1`,
-    [(await crear('2027-01-03T15:00:00Z')).id]);
+    [(await crear('2031-01-03T15:00:00Z')).id]);
   const tomadas = (await db.query('select * from tomar_notificaciones_pendientes(5)')).rows;
   assert.equal(tomadas.length, 1);
   assert.equal(tomadas[0].estado, 'enviando');
   assert.equal((await db.query('select * from tomar_notificaciones_pendientes(5)')).rows.length, 0);
-  await assert.rejects(crear('2027-02-01T15:00:00Z', 'x'.repeat(151)), /check/);
+  await assert.rejects(crear('2031-02-01T15:00:00Z', 'x'.repeat(151)), /check/);
+
+  // Sin límite (tope null): ni 4 al mes ni uno por día.
+  const libre = (cuando) => db.query('select crear_notificacion($1, null, $2, $3, $4::timestamptz, null) as r', [n, null, 'Hola', cuando]).then((r) => r.rows[0].r);
+  for (const hora of ['14', '15', '16', '17', '18', '19']) assert.equal((await libre(`2030-12-28T${hora}:00:00Z`)).ok, true, hora);
 });
 
 test('ruta de emprendedores: cada puesto pone su estampa, en el orden de la visita, una vez y sin repetir', async () => {

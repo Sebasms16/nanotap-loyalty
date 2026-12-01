@@ -211,6 +211,8 @@ function datosNegocio(cuerpo, { parcial }) {
   if (cuerpo.festivo_colores !== undefined) d.festivo_colores = Boolean(cuerpo.festivo_colores);
   // Mensajes a los clientes: si el negocio puede enviar notificaciones masivas desde su panel.
   if (cuerpo.notificaciones_activas !== undefined) d.notificaciones_activas = Boolean(cuerpo.notificaciones_activas);
+  // Sin límite de mensajes (ni 4 al mes ni uno por día), para un negocio en particular.
+  if (cuerpo.notificaciones_sin_limite !== undefined) d.notificaciones_sin_limite = Boolean(cuerpo.notificaciones_sin_limite);
   // Clientes que son negocios: el formulario pide nombre comercial y cédula jurídica.
   if (cuerpo.clientes_empresa !== undefined) d.clientes_empresa = Boolean(cuerpo.clientes_empresa);
   // Prueba gratuita: N días desde hoy (el negocio queda activo y se desactiva solo al vencer).

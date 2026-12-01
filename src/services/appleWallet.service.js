@@ -194,6 +194,14 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
       pkpass.auxiliaryFields.push({ key: 'sorpresa', label: '🎁 PREMIO SORPRESA', value: cliente.sorpresa_pendiente });
     }
   }
+  // Clientes que son locales: el nombre del local, abajo a la izquierda (primer campo de la fila
+  // de abajo). Apple muestra hasta 4 campos en esa fila: si sobran, se quitan los de la derecha.
+  if (cliente.nombre_comercial) {
+    pkpass.secondaryFields.unshift({ key: 'local', label: 'LOCAL', value: cliente.nombre_comercial });
+    while (pkpass.secondaryFields.length + pkpass.auxiliaryFields.length > 4) {
+      if (pkpass.auxiliaryFields.length) pkpass.auxiliaryFields.pop(); else pkpass.secondaryFields.pop();
+    }
+  }
   const catalogo = conPuntos && puntos.catalogo(negocio);
   pkpass.backFields.push(
     // Mensajes del negocio: el campo existe siempre que el negocio los use, así el iPhone ve el
@@ -204,7 +212,8 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
       value: negocio.mensaje_actual || 'Sin mensajes por ahora',
       ...(negocio.mensaje_actual ? { changeMessage: '%@' } : {}),
     }] : []),
-    { key: 'cliente', label: 'Cliente', value: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' ') },
+    ...(cliente.nombre_comercial ? [{ key: 'local_detalle', label: 'Local', value: [cliente.nombre_comercial, cliente.identificacion && `Cédula ${cliente.identificacion}`].filter(Boolean).join(' · ') }] : []),
+    { key: 'cliente', label: cliente.nombre_comercial ? 'Encargado' : 'Cliente', value: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' ') },
     ...(catalogo?.length ? [{
       key: 'catalogo',
       label: 'Premios',

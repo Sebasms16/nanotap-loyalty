@@ -581,6 +581,7 @@
       plantilla.addEventListener('input', verMuestra);
       verMuestra();
       const activas = el('input', { type: 'checkbox', checked: a.promos_activas });
+      const conTexto = el('input', { type: 'checkbox', checked: a.promos_portada_texto !== false });
       const err = el('div', { class: 'mensaje error', hidden: true });
       const guardar = el('button', { class: 'boton', type: 'submit' }, 'Guardar ajustes');
       const portada = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
@@ -597,6 +598,7 @@
         el('h3', {}, 'Página de promociones'),
         operador ? el('label', { class: 'casilla' }, activas, ' Página activa (el cliente la ve y el administrador del negocio puede editarla)') : null,
         el('div', { class: 'fila' }, campo('Título (opcional)', titulo), campo('Subtítulo (opcional)', subtitulo)),
+        el('label', { class: 'casilla campo' }, conTexto, ' Mostrar el título y el subtítulo sobre la foto de portada (si lo quita, se ve solo la foto, completa)'),
         campo('WhatsApp general de ventas', whatsapp, 'Para quien no tiene vendedor asignado. Si lo deja vacío, el cliente tiene que elegir un vendedor.'),
         campo('Mensaje de WhatsApp', plantilla, `Si lo deja vacío se usa el de arriba en gris. Puede usar ${estado.etiquetas.join(', ')}. Las oraciones con un dato que el cliente no escribió (ej. su negocio) se quitan solas.`),
         el('p', { class: 'suave', style: 'margin-bottom:0.3rem' }, 'Así llega:'), muestra,
@@ -608,6 +610,7 @@
         try {
           const cuerpoAjustes = { promos_titulo: titulo.value, promos_subtitulo: subtitulo.value, promos_whatsapp: whatsapp.value, promos_mensaje: plantilla.value };
           if (operador) cuerpoAjustes.promos_activas = activas.checked;
+          cuerpoAjustes.promos_portada_texto = conTexto.checked;
           await llamar('/ajustes', { metodo: 'PATCH', cuerpo: cuerpoAjustes });
           toast('Ajustes guardados', 'exito');
           await cargar();

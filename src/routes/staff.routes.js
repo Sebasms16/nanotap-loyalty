@@ -60,7 +60,7 @@ router.get('/yo', requiereStaff, async (req, res) => {
     .from('negocios')
     .select('slug, nombre, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, '
       + 'tipo_programa, colones_por_punto, puntos_factura_obligatoria, puntos_tope_compra, cashback_porcentaje, cashback_minimo, '
-      + 'notificaciones_activas, ruta_paradas, promos_activas')
+      + 'notificaciones_activas, ruta_paradas, promos_activas, clientes_empresa')
     .eq('id', req.staff.negocio_id).single();
   if (error) throw errorDb(error, 'leer negocio del staff');
   // Ruta: el puesto de este usuario (null = organizador: entrega el premio).
@@ -78,7 +78,7 @@ router.get('/yo', requiereStaff, async (req, res) => {
 // ---------------------------------------------------------------------------
 async function negocioConMensajes(req) {
   const { data, error } = await supabase.from('negocios')
-    .select('id, nombre, logo_url, color_primario, color_secundario, notificaciones_activas, mensaje_actual')
+    .select('id, nombre, logo_url, color_primario, color_secundario, notificaciones_activas, notificaciones_sin_limite, mensaje_actual')
     .eq('id', req.staff.negocio_id).single();
   if (error) throw errorDb(error, 'leer negocio para mensajes');
   return data;
@@ -89,7 +89,9 @@ router.get('/notificaciones', requiereAdministrador, async (req, res) => {
   res.json({
     activas: negocio.notificaciones_activas,
     negocio: { nombre: negocio.nombre, logo_url: negocio.logo_url, color_primario: negocio.color_primario },
-    ...(negocio.notificaciones_activas ? await notificaciones.resumen(negocio.id) : { lista: [], usadas_mes: 0, por_mes: notificaciones.POR_MES, tarjetas: 0 }),
+    ...(negocio.notificaciones_activas
+      ? await notificaciones.resumen(negocio.id, new Date(), { sinLimite: negocio.notificaciones_sin_limite })
+      : { lista: [], usadas_mes: 0, por_mes: notificaciones.POR_MES, tarjetas: 0 }),
   });
 });
 

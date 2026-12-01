@@ -65,8 +65,28 @@ function codigoCorto(texto) {
   return /^[0-9A-F]{8}$/.test(limpio) ? limpio : null;
 }
 
+// Cédula jurídica (10 dígitos) o física (9): se guarda solo con los dígitos.
+function cedulaJuridica(valor) {
+  const digitos = String(valor ?? '').replace(/\D/g, '');
+  if (!digitos) throw new HttpError(400, 'Escriba la cédula jurídica del local.');
+  if (digitos.length < 9 || digitos.length > 12) throw new HttpError(400, 'Revise la cédula: la jurídica tiene 10 dígitos (ej. 3-101-123456).');
+  return digitos;
+}
+const soloDigitos = (x) => String(x ?? '').replace(/\D/g, '');
+
 // RF-04: el staff solo ve clientes de su negocio.
 async function clienteDelStaff(idOCodigo, staff) {
+  // Cédula (9 a 12 dígitos): en negocios cuyos clientes son locales, se busca por ella.
+  const cedula = soloDigitos(idOCodigo);
+  if (/^[\d\s-]+$/.test(String(idOCodigo ?? '').trim()) && cedula.length >= 9 && cedula.length <= 12) {
+    const { data, error } = await supabase.from('clientes').select('*, negocio:negocios(*)')
+      .eq('negocio_id', staff.negocio_id).ilike('identificacion', `%${cedula.slice(-6)}%`).limit(50);
+    if (error) throw errorDb(error, 'buscar cliente por cédula');
+    const iguales = data.filter((c) => soloDigitos(c.identificacion) === cedula);
+    if (iguales.length === 1) return iguales[0];
+    if (iguales.length > 1) throw new HttpError(409, 'Hay más de un local con esa cédula. Escriba el código de la tarjeta.');
+    throw new HttpError(404, 'No se encontró ningún cliente con esa cédula.');
+  }
   const corto = codigoCorto(idOCodigo);
   if (corto) {
     const { data, error } = await supabase.from('clientes').select('*, negocio:negocios(*)')
@@ -194,16 +214,20 @@ async function inscribir(negocio, cuerpo) {
   if (cuerpo.acepto_terminos !== true) {
     throw new HttpError(400, 'Debe aceptar los términos y el tratamiento de sus datos para continuar.');
   }
+  // Clientes que son negocios (ej. pulperías): el nombre del local y la cédula jurídica son
+  // obligatorios; el nombre de quien atiende es opcional (si falta, se usa el del local).
+  const empresa = Boolean(negocio.clientes_empresa);
+  const comercial = empresa ? v.texto(cuerpo.nombre_comercial, 'nombre del local', { requerido: true, max: 80 }) : null;
   const datos = {
     negocio_id: negocio.id,
-    nombre: v.texto(cuerpo.nombre, 'nombre', { requerido: true }),
-    primer_apellido: v.texto(cuerpo.primer_apellido, 'primer apellido', { requerido: true }),
+    nombre: empresa ? (v.texto(cuerpo.nombre, 'nombre del encargado') || comercial) : v.texto(cuerpo.nombre, 'nombre', { requerido: true }),
+    primer_apellido: v.texto(cuerpo.primer_apellido, 'primer apellido', { requerido: !empresa }),
     segundo_apellido: v.texto(cuerpo.segundo_apellido, 'segundo apellido'),
     telefono: v.telefono(cuerpo.telefono),
     correo: v.correo(cuerpo.correo),
     fecha_nacimiento: v.fecha(cuerpo.fecha_nacimiento, 'fecha de nacimiento'),
-    identificacion: v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
-    nombre_comercial: negocio.clientes_empresa ? v.texto(cuerpo.nombre_comercial, 'nombre del negocio', { max: 80 }) : null,
+    identificacion: empresa ? cedulaJuridica(cuerpo.identificacion) : v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
+    nombre_comercial: comercial,
     acepto_terminos: true,
     acepto_terminos_en: new Date().toISOString(),
   };
@@ -263,5 +287,5 @@ async function eliminarCliente(clienteId) {
 }
 
 module.exports = {
-  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, codigoCorto, inscribir, tarjetaPorEnlace, eliminarCliente,
+  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, codigoCorto, cedulaJuridica, inscribir, tarjetaPorEnlace, eliminarCliente,
 };

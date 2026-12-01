@@ -8,6 +8,23 @@
   $('#link-privacidad').href = `/${slug}/privacidad`;
   $('#link-consulta').href = `/${slug}/consulta`;
 
+  // Clientes que son locales: piden el nombre del local y la cédula jurídica (obligatorios);
+  // el nombre de quien atiende es opcional y no se piden apellidos ni fecha de nacimiento.
+  let esLocal = false;
+  function modoLocal() {
+    esLocal = true;
+    $('#campo-comercial').hidden = false;
+    $('#nombre_comercial').required = true;
+    $('label[for="nombre_comercial"]').textContent = 'Nombre del local';
+    $('label[for="nombre"]').replaceChildren('Nombre del encargado ', el('span', { class: 'opcional' }, '(opcional)'));
+    for (const id of ['primer_apellido', 'segundo_apellido', 'fecha_nacimiento']) $(`#${id}`).closest('.campo').hidden = true;
+    $('label[for="identificacion"]').replaceChildren('Cédula jurídica');
+    $('#identificacion').required = true;
+    $('#identificacion').placeholder = '3-101-123456';
+    // La cédula sube al lado del nombre del local.
+    $('#campo-comercial').after($('#identificacion').closest('.campo'));
+  }
+
   function pintarNegocio(negocio) {
     aplicarMarca(negocio);
     document.title = `Tarjeta de lealtad · ${negocio.nombre}`;
@@ -28,10 +45,7 @@
       $('#logo').alt = negocio.nombre;
       $('#logo').hidden = false;
     }
-    if (negocio.clientes_empresa) {
-      $('#campo-comercial').hidden = false;
-      $('#etiqueta-identificacion').textContent = 'Cédula jurídica o física';
-    }
+    if (negocio.clientes_empresa) modoLocal();
     if (negocio.reglas?.length) {
       $('#lista-reglas').replaceChildren(...negocio.reglas.map((regla) => el('li', {}, regla)));
       $('#reglas').hidden = false;
@@ -95,7 +109,11 @@
     const error = $('#error-form');
     const campo = (nombre) => form.elements[nombre].value.trim();
 
-    if (!campo('nombre') || !campo('primer_apellido') || !campo('telefono') || !campo('correo')) {
+    if (esLocal) {
+      if (!campo('nombre_comercial') || !campo('identificacion') || !campo('telefono') || !campo('correo')) {
+        return mensaje(error, 'Complete el nombre del local, la cédula jurídica, el teléfono y el correo.');
+      }
+    } else if (!campo('nombre') || !campo('primer_apellido') || !campo('telefono') || !campo('correo')) {
       return mensaje(error, 'Complete nombre, primer apellido, teléfono y correo.');
     }
     if (!form.elements.correo.checkValidity()) return mensaje(error, 'Revise el correo electrónico.');

@@ -624,3 +624,7 @@ body.sin-scroll { overflow: hidden; }
 .pa-cat-nombre { flex: 1 1 12rem; }
 .pa-cat > input { flex: 1 1 12rem; }
 .pa-sin-resultado { color: #b45309; font-weight: 700; }
+
+/* Portada de promociones: solo la foto */
+.promos-portada.solo-foto { min-height: 0; background: none; display: block; }
+.promos-portada-foto { display: block; width: 100%; max-width: 60rem; height: auto; margin: 0 auto; }

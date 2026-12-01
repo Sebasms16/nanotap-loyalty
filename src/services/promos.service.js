@@ -144,6 +144,7 @@ function datosAjustes(cuerpo, { operador = false } = {}) {
     d.promos_whatsapp = cuerpo.promos_whatsapp === null || cuerpo.promos_whatsapp === '' ? null : v.telefono(cuerpo.promos_whatsapp);
   }
   if (vino('promos_mensaje')) d.promos_mensaje = plantilla(cuerpo.promos_mensaje, 'mensaje de WhatsApp');
+  if (vino('promos_portada_texto')) d.promos_portada_texto = booleano(cuerpo.promos_portada_texto, 'texto sobre la portada');
   if (vino('promos_activas')) {
     if (!operador) throw new HttpError(403, 'Solo Nanotap puede activar o desactivar las promociones.');
     d.promos_activas = booleano(cuerpo.promos_activas, 'promociones activas');

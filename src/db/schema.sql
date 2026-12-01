@@ -164,6 +164,10 @@ alter table negocios add column if not exists promos_mensaje text;
 alter table negocios add column if not exists promos_portada_url text;
 -- Clientes que son negocios: el formulario de inscripción pide el nombre comercial y la cédula jurídica.
 alter table negocios add column if not exists clientes_empresa boolean not null default false;
+-- Mensajes sin límite (ni 4 al mes ni uno por día) para un negocio en particular; lo activa el operador.
+alter table negocios add column if not exists notificaciones_sin_limite boolean not null default false;
+-- Portada de la página de promociones: false = solo la foto, sin el título ni la franja oscura encima.
+alter table negocios add column if not exists promos_portada_texto boolean not null default true;
 
 -- =========================================================
 -- STAFF (usuarios del negocio que suman sellos)
@@ -486,7 +490,8 @@ select n.id, n.nombre, n.slug, n.logo_url, n.color_primario, n.color_secundario,
        n.puntos_tope_compra, n.puntos_espera_minutos, n.cashback_porcentaje, n.cashback_minimo, n.cashback_texto_franja,
        n.sorpresas_activas, n.sorpresas_probabilidad, n.sorpresas_premios, n.sorpresas_tope_mes,
        n.sorpresa_estampa_url, n.prueba_hasta, n.festivo, n.festivo_inicio, n.festivo_fin, n.festivo_colores,
-       n.festivos_marca, n.notificaciones_activas, n.ruta_paradas, n.promos_activas, n.clientes_empresa
+       n.festivos_marca, n.notificaciones_activas, n.ruta_paradas, n.promos_activas, n.clientes_empresa,
+       n.notificaciones_sin_limite
 from negocios n;
 
 -- =========================================================
@@ -1248,10 +1253,10 @@ begin
   select count(*) into v_usadas from notificaciones
    where negocio_id = p_negocio_id and estado in ('programada', 'enviando', 'enviada')
      and programada_para >= v_mes_desde and programada_para < v_mes_hasta;
-  if v_usadas >= p_tope then
+  if p_tope is not null and v_usadas >= p_tope then
     return json_build_object('ok', false, 'error', 'tope_mes', 'usadas', v_usadas);
   end if;
-  if exists (select 1 from notificaciones
+  if p_tope is not null and exists (select 1 from notificaciones
               where negocio_id = p_negocio_id and estado in ('programada', 'enviando', 'enviada')
                 and programada_para >= v_dia_desde and programada_para < v_dia_desde + interval '1 day') then
     return json_build_object('ok', false, 'error', 'mismo_dia');

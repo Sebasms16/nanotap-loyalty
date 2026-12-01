@@ -33,7 +33,11 @@
     const n = datos.negocio;
     $('#titulo').textContent = n.titulo || 'Promociones para su negocio';
     $('#subtitulo').textContent = n.subtitulo || 'Elija una y pídala directo a su vendedor por WhatsApp.';
-    if (n.portada_url) {
+    if (n.portada_url && n.portada_texto === false) {
+      // Solo la foto, completa, sin el título ni la franja oscura encima.
+      $('#portada').replaceChildren(el('img', { class: 'promos-portada-foto', src: n.portada_url, alt: n.nombre }));
+      $('#portada').classList.add('solo-foto');
+    } else if (n.portada_url) {
       $('#portada').style.backgroundImage = `url("${n.portada_url.replace(/"/g, '%22')}")`;
       $('#portada').classList.add('con-foto');
     }

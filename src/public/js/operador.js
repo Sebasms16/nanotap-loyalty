@@ -291,6 +291,7 @@
     mostrarNiveles();
     abrirFestivo(n);
     $('#n-notificaciones').checked = Boolean(n?.notificaciones_activas);
+    $('#n-sin-limite').checked = Boolean(n?.notificaciones_sin_limite);
     $('#n-empresa').checked = Boolean(n?.clientes_empresa);
     $('#n-reglas').value = (n?.reglas_lista || []).join('\n');
     reglasAlAbrir = $('#n-reglas').value;
@@ -1203,6 +1204,7 @@
       fondo_estampas_efecto: $('#n-fondo-efecto').value,
       ...datosDeFestivo(),
       notificaciones_activas: $('#n-notificaciones').checked,
+      notificaciones_sin_limite: $('#n-sin-limite').checked,
       clientes_empresa: $('#n-empresa').checked,
     };
     if ($('#n-sello-quitar').checked) cuerpo.sello_url = null;

@@ -64,7 +64,8 @@ function mesCR(fecha = new Date()) {
 async function crear(negocio, staffId, datos) {
   const { data, error } = await supabase.rpc('crear_notificacion', {
     p_negocio_id: negocio.id, p_staff_id: staffId, p_titulo: datos.titulo, p_mensaje: datos.mensaje,
-    p_programada: datos.programada.toISOString(), p_tope: POR_MES,
+    // Sin límite (lo activa el operador para un negocio): ni tope al mes ni uno por día.
+    p_programada: datos.programada.toISOString(), p_tope: negocio.notificaciones_sin_limite ? null : POR_MES,
   });
   if (error) throw errorDb(error, 'crear notificación');
   if (!data?.ok) {
@@ -79,7 +80,7 @@ async function crear(negocio, staffId, datos) {
 }
 
 // Para el panel: los últimos mensajes, cuántos usó este mes y a cuántas tarjetas llegaría.
-async function resumen(negocioId, ahora = new Date()) {
+async function resumen(negocioId, ahora = new Date(), { sinLimite = false } = {}) {
   const { desde, hasta } = mesCR(ahora);
   const [lista, usadas, tarjetas] = await Promise.all([
     supabase.from('notificaciones')
@@ -92,7 +93,7 @@ async function resumen(negocioId, ahora = new Date()) {
       .eq('clientes.negocio_id', negocioId),
   ]);
   for (const r of [lista, usadas, tarjetas]) if (r.error) throw errorDb(r.error, 'leer mensajes del negocio');
-  return { lista: lista.data, usadas_mes: usadas.count || 0, por_mes: POR_MES, tarjetas: tarjetas.count || 0 };
+  return { lista: lista.data, usadas_mes: usadas.count || 0, por_mes: sinLimite ? null : POR_MES, tarjetas: tarjetas.count || 0 };
 }
 
 async function cancelar(negocioId, id) {

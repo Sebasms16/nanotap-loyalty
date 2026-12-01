@@ -456,7 +456,7 @@
     $('#bloque-compras').hidden = true;
     $('#cliente-nombre').textContent = cliente.nombre;
     // Clientes que son negocios: el nombre comercial (y su cédula) debajo del nombre.
-    const comercial = [cliente.nombre_comercial, cliente.identificacion && `Céd. ${cliente.identificacion}`].filter(Boolean).join(' · ');
+    const comercial = [cliente.nombre_comercial !== cliente.nombre ? cliente.nombre_comercial : null, cliente.identificacion && `Céd. ${cliente.identificacion}`].filter(Boolean).join(' · ');
     $('#cliente-comercial').textContent = comercial;
     $('#cliente-comercial').hidden = !comercial;
     $('#codigo').value = '';
@@ -581,6 +581,10 @@
       // y los mensajes a clientes, si Nanotap los activó para el negocio
       $('#ir-mensajes').hidden = rol !== 'administrador' || !negocio.notificaciones_activas;
       $('#ir-promos').hidden = rol !== 'administrador' || !negocio.promos_activas;
+      if (negocio.clientes_empresa) {
+        $('label[for="codigo"]').replaceChildren('Código de la tarjeta o cédula del local ', el('span', { class: 'opcional' }, '(basta con los 8 caracteres del final del código)'));
+        $('#codigo').placeholder = 'D5471AC9 o 3-101-123456';
+      }
       $('#ir-importar').hidden = rol !== 'administrador' || !['puntos', 'cashback'].includes(negocio.tipo_programa);
       if (negocio.tipo_programa === 'puntos') {
         document.title = `Staff · ${negocio.nombre} · Puntos`;

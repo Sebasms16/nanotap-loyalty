@@ -15,7 +15,7 @@ const { limitePromos, limitePedidos } = require('../middlewares/limites.middlewa
 const router = express.Router();
 
 const CAMPOS_NEGOCIO = 'id, slug, nombre, activo, logo_url, color_primario, color_secundario, promos_activas, '
-  + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url';
+  + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url, promos_portada_texto';
 const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, categoria_id, creado_en, actualizado_en';
 const CAMPOS_CATEGORIA = 'id, nombre, orden';
 const CAMPOS_VENDEDOR = 'id, nombre, zona, telefono, codigo, activo, orden, creado_en';
@@ -81,6 +81,7 @@ router.get('/p/:slug', limitePromos, async (req, res) => {
       nombre: negocio.nombre, slug: negocio.slug, logo_url: negocio.logo_url,
       color_primario: negocio.color_primario, color_secundario: negocio.color_secundario,
       titulo: negocio.promos_titulo, subtitulo: negocio.promos_subtitulo, portada_url: negocio.promos_portada_url,
+      portada_texto: negocio.promos_portada_texto !== false, // false = solo la foto
       con_numero_general: Boolean(negocio.promos_whatsapp),
     },
     promos: lista.filter((p) => promos.visible(p, hoy)).map(promoPublica),
@@ -174,6 +175,7 @@ function ajustesDe(n) {
   return {
     promos_activas: n.promos_activas, promos_titulo: n.promos_titulo, promos_subtitulo: n.promos_subtitulo,
     promos_whatsapp: n.promos_whatsapp, promos_mensaje: n.promos_mensaje, promos_portada_url: n.promos_portada_url,
+    promos_portada_texto: n.promos_portada_texto !== false,
   };
 }
 

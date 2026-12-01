@@ -14,6 +14,8 @@ const cashback = require('./cashback.service');
 const ruta = require('./ruta.service');
 const festivos = require('./festivos.service');
 const log = require('../utils/logger');
+// Al frente de la tarjeta: el nombre del local (clientes que son negocios) o el de la persona.
+const nombreTitular = (cliente) => cliente.nombre_comercial || [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' ');
 const { reglasComoTexto } = require('../utils/reglas');
 
 // Parte de la URL de la franja con el nivel del cliente: la insignia va dibujada en ella.
@@ -151,7 +153,7 @@ function objetoConRuta(cliente, negocio) {
     classId: idClase(negocio),
     state: 'ACTIVE',
     accountId: cliente.codigo_qr,
-    accountName: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' '),
+    accountName: nombreTitular(cliente),
     barcode: { type: 'QR_CODE', value: cliente.codigo_qr, alternateText: cliente.codigo_qr },
     loyaltyPoints: { label: 'Puestos', balance: { string: `${r.visitadas.length} / ${r.total}` } },
     secondaryLoyaltyPoints: { label: 'Premio', balance: { string: negocio.descripcion_premio } },
@@ -186,7 +188,7 @@ function construirObjeto(cliente, negocio, estado = null) {
       classId: idClase(negocio),
       state: 'ACTIVE',
       accountId: cliente.codigo_qr,
-      accountName: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' '),
+      accountName: nombreTitular(cliente),
       barcode: { type: 'QR_CODE', value: cliente.codigo_qr, alternateText: cliente.codigo_qr },
       textModulesData: [
         ...(vigencia ? [{ id: 'vigencia', header: conCashback ? 'Vigencia del saldo' : 'Vigencia de los puntos', body: vigencia }] : []),
@@ -220,7 +222,7 @@ function construirObjeto(cliente, negocio, estado = null) {
     classId: idClase(negocio),
     state: 'ACTIVE',
     accountId: cliente.codigo_qr,
-    accountName: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' '),
+    accountName: nombreTitular(cliente),
     barcode: { type: 'QR_CODE', value: cliente.codigo_qr, alternateText: cliente.codigo_qr },
     // Con niveles, el nivel va en el campo principal y las estampas en el secundario.
     loyaltyPoints: estado
