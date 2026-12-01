@@ -58,6 +58,7 @@ function vistaStaff(c, estado, sorpresasPendientes = [], staff = null) {
     id: c.id,
     nombre: [c.nombre, c.primer_apellido, c.segundo_apellido].filter(Boolean).join(' '),
     nombre_comercial: c.nombre_comercial || null, // clientes que son negocios
+    codigo_externo: c.codigo_externo || null, // su código en el sistema del negocio
     identificacion: c.negocio.clientes_empresa ? c.identificacion || null : undefined,
     codigo_qr: c.codigo_qr,
     sellos_actuales: c.sellos_actuales,

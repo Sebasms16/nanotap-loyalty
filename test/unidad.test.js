@@ -1163,3 +1163,33 @@ test('promociones: la portada puede ir sin texto (solo la foto)', () => {
   assert.deepEqual(promos.datosAjustes({ promos_portada_texto: false }), { promos_portada_texto: false });
   assert.throws(() => promos.datosAjustes({ promos_portada_texto: 'no' }), /portada/);
 });
+
+test('código de cliente del negocio y franja de puntos sin barra', async () => {
+  const clientes = require('../src/services/clientes.service');
+  assert.equal(clientes.codigoExterno('1043'), '1043');
+  assert.equal(clientes.codigoExterno(' 0043 '), '43'); // "0043" y "43" son el mismo
+  assert.equal(clientes.codigoExterno('0'), '0');
+  assert.equal(clientes.codigoExterno('ab-12'), 'AB-12');
+  assert.equal(clientes.codigoExterno(''), null);
+  assert.throws(() => clientes.codigoExterno('', { requerido: true }), /código de cliente/);
+  assert.throws(() => clientes.codigoExterno('12#4'), /números y letras/);
+
+  // Importar clientes con su código: no se repite dentro del archivo.
+  const imp = require('../src/services/importar.service');
+  const r = imp.revisarClientes({ slug: 'celicsa' }, 'Código cliente,Nombre del negocio,Teléfono\n1043,Pulpería A,88880001\n0043,Pulpería B,88880002\n43,Pulpería C,88880003\n');
+  assert.deepEqual(r.listas.map((c) => [c.codigo_externo, c.nombre_comercial]), [['1043', 'Pulpería A'], ['43', 'Pulpería B']]);
+  assert.match(r.errores[0].error, /código de cliente 43 está repetido/);
+
+  // Puntos sin barra: la franja es solo el color (o la foto), igual para cualquier saldo.
+  const marca = require('../src/services/marca.service');
+  const conPuntos = { ...negocio, tipo_programa: 'puntos', color_fondo_sellos: '#223344', premios_puntos: [{ id: 'a', nombre: 'Café', puntos: 100 }] };
+  const sinBarra = { ...conPuntos, puntos_barra: false };
+  const [barra, foto, foto2] = await Promise.all([
+    marca.tiraDelNegocio(conPuntos, 40), marca.tiraDelNegocio(sinBarra, 40), marca.tiraDelNegocio(sinBarra, 90),
+  ]);
+  assert.ok(!barra.equals(foto));
+  assert.ok(foto.equals(foto2));
+  const { channels } = await require('sharp')(foto).stats();
+  assert.ok(channels.every((c) => c.min === c.max), 'sin barra, la franja es un solo color');
+  assert.notEqual(marca.versionTira(conPuntos), marca.versionTira(sinBarra));
+});

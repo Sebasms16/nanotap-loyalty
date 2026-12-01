@@ -168,6 +168,11 @@ alter table negocios add column if not exists clientes_empresa boolean not null 
 alter table negocios add column if not exists notificaciones_sin_limite boolean not null default false;
 -- Portada de la página de promociones: false = solo la foto, sin el título ni la franja oscura encima.
 alter table negocios add column if not exists promos_portada_texto boolean not null default true;
+-- Puntos: false = la franja de la tarjeta es solo la foto (o el color), sin la barra de avance encima.
+alter table negocios add column if not exists puntos_barra boolean not null default true;
+-- El formulario pide el código de cliente que el negocio ya usa en su sistema (ej. 1043); se guarda en
+-- clientes.codigo_externo y sirve para buscar al cliente y para cargar compras.
+alter table negocios add column if not exists pide_codigo_cliente boolean not null default false;
 
 -- =========================================================
 -- STAFF (usuarios del negocio que suman sellos)
@@ -224,6 +229,9 @@ alter table clientes add column if not exists ruta_visitas jsonb not null defaul
 alter table clientes add column if not exists nombre_comercial text;
 alter table clientes add column if not exists importado_en timestamptz;
 alter table clientes alter column correo drop not null;
+-- Código de cliente del sistema propio del negocio (ej. Celicsa: 1043). No se repite en el negocio.
+alter table clientes add column if not exists codigo_externo text;
+create unique index if not exists idx_clientes_codigo_externo on clientes(negocio_id, codigo_externo) where codigo_externo is not null;
 
 -- =========================================================
 -- EVENTOS DE SELLOS Y CANJES (auditoría completa)
@@ -491,7 +499,7 @@ select n.id, n.nombre, n.slug, n.logo_url, n.color_primario, n.color_secundario,
        n.sorpresas_activas, n.sorpresas_probabilidad, n.sorpresas_premios, n.sorpresas_tope_mes,
        n.sorpresa_estampa_url, n.prueba_hasta, n.festivo, n.festivo_inicio, n.festivo_fin, n.festivo_colores,
        n.festivos_marca, n.notificaciones_activas, n.ruta_paradas, n.promos_activas, n.clientes_empresa,
-       n.notificaciones_sin_limite
+       n.notificaciones_sin_limite, n.puntos_barra, n.pide_codigo_cliente
 from negocios n;
 
 -- =========================================================
@@ -1464,16 +1472,17 @@ begin
   if not exists (select 1 from negocios where id = p_negocio_id and activo) then raise exception 'negocio_inactivo'; end if;
   for r in select * from jsonb_to_recordset(p_filas) as x(
              fila integer, nombre text, primer_apellido text, segundo_apellido text, telefono text, correo text,
-             identificacion text, nombre_comercial text, codigo_qr text) loop
+             identificacion text, nombre_comercial text, codigo_qr text, codigo_externo text) loop
     begin
       insert into clientes (negocio_id, nombre, primer_apellido, segundo_apellido, telefono, correo, identificacion,
-                            nombre_comercial, codigo_qr, acepto_terminos, importado_en)
+                            nombre_comercial, codigo_qr, codigo_externo, acepto_terminos, importado_en)
       values (p_negocio_id, r.nombre, r.primer_apellido, r.segundo_apellido, r.telefono, r.correo, r.identificacion,
-              r.nombre_comercial, r.codigo_qr, false, now())
+              r.nombre_comercial, r.codigo_qr, r.codigo_externo, false, now())
       on conflict (negocio_id, telefono) do update
         set correo = coalesce(clientes.correo, excluded.correo),
             identificacion = coalesce(clientes.identificacion, excluded.identificacion),
             nombre_comercial = coalesce(clientes.nombre_comercial, excluded.nombre_comercial),
+            codigo_externo = coalesce(clientes.codigo_externo, excluded.codigo_externo),
             primer_apellido = coalesce(clientes.primer_apellido, excluded.primer_apellido)
       returning (xmax = 0) into v_nuevo;
       if v_nuevo then v_creados := v_creados + 1; else v_actualizados := v_actualizados + 1; end if;

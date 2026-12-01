@@ -52,7 +52,7 @@ async function negocioParaImagen(id, version, calcularVersion = marca.versionTir
     .select('id, logo_url, sello_url, color_primario, color_secundario, color_fondo_sellos, sellos_para_premio, '
       + 'estampas_urls, estampa_final_url, estampas_pendientes, fondo_estampas_url, fondo_estampas_efecto, '
       + 'tipo_programa, premios_puntos, cashback_porcentaje, cashback_texto_franja, sorpresa_estampa_url, '
-      + 'festivo, festivo_inicio, festivo_fin, festivo_colores, festivos_marca, ruta_paradas')
+      + 'festivo, festivo_inicio, festivo_fin, festivo_colores, festivos_marca, ruta_paradas, puntos_barra')
     .eq('id', id).maybeSingle();
   if (error) throw errorDb(error, 'leer negocio para imagen');
   if (negocios.size >= 100) negocios.delete(negocios.keys().next().value);

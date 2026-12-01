@@ -213,6 +213,7 @@ async function generarPass({ cliente, negocio: negocioDado, pass }) {
       ...(negocio.mensaje_actual ? { changeMessage: '%@' } : {}),
     }] : []),
     ...(cliente.nombre_comercial ? [{ key: 'local_detalle', label: 'Local', value: [cliente.nombre_comercial, cliente.identificacion && `Cédula ${cliente.identificacion}`].filter(Boolean).join(' · ') }] : []),
+    ...(cliente.codigo_externo ? [{ key: 'codigo_cliente', label: `Código de cliente ${negocio.nombre}`, value: cliente.codigo_externo }] : []),
     { key: 'cliente', label: cliente.nombre_comercial ? 'Encargado' : 'Cliente', value: [cliente.nombre, cliente.primer_apellido].filter(Boolean).join(' ') },
     ...(catalogo?.length ? [{
       key: 'catalogo',

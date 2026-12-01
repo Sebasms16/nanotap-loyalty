@@ -252,6 +252,7 @@
     $('#n-sorpresa-aviso').hidden = true;
     mostrarSorpresas();
     $('#n-colones-punto').value = n?.colones_por_punto || 1000;
+    $('#n-puntos-barra').checked = n?.puntos_barra !== false;
     $('#n-catalogo').replaceChildren(...(Array.isArray(n?.premios_puntos) ? n.premios_puntos : []).map(filaCatalogo));
     $('#n-factura-obligatoria').checked = Boolean(n?.puntos_factura_obligatoria);
     $('#n-tope').value = n?.puntos_tope_compra ?? '';
@@ -293,6 +294,7 @@
     $('#n-notificaciones').checked = Boolean(n?.notificaciones_activas);
     $('#n-sin-limite').checked = Boolean(n?.notificaciones_sin_limite);
     $('#n-empresa').checked = Boolean(n?.clientes_empresa);
+    $('#n-codigo-cliente').checked = Boolean(n?.pide_codigo_cliente);
     $('#n-reglas').value = (n?.reglas_lista || []).join('\n');
     reglasAlAbrir = $('#n-reglas').value;
     $('#n-logo-aviso').hidden = true;
@@ -443,6 +445,7 @@
   }
 
   $('#n-festivo').addEventListener('change', () => { mostrarFestivo({ sugerir: true }); actualizarVistaPrevia(); });
+  $('#n-puntos-barra').addEventListener('change', () => actualizarVistaPrevia());
   for (const id of ['#n-festivo-inicio', '#n-festivo-fin']) $(id).addEventListener('change', () => mostrarFestivo());
   for (const tipo of TIPOS_FESTIVO) {
     bloqueFestivo(tipo).querySelector('input[type=file]').addEventListener('change', () => { mostrarFestivo(); actualizarVistaPrevia(); });
@@ -683,7 +686,7 @@
     return {
       tipo_programa: tipo,
       ...(tipo === 'puntos'
-        ? { colones_por_punto: Number($('#n-colones-punto').value), premios_puntos: catalogoActual() }
+        ? { colones_por_punto: Number($('#n-colones-punto').value), premios_puntos: catalogoActual(), puntos_barra: $('#n-puntos-barra').checked }
         : { cashback_porcentaje: porcentajeCashback(), cashback_minimo: minimoCashback(), cashback_texto_franja: textoEnFranja() }),
       puntos_factura_obligatoria: $('#n-factura-obligatoria').checked,
       puntos_tope_compra: entero('#n-tope'),
@@ -1152,6 +1155,7 @@
       metas: tipoPrograma() === 'puntos' ? catalogoActual().map((p) => p.puntos).join(',') : '',
       porcentaje: tipoPrograma() === 'cashback' ? porcentajeCashback() : '',
       texto: tipoPrograma() === 'cashback' && !textoEnFranja() ? '0' : '',
+      barra: tipoPrograma() === 'puntos' && !$('#n-puntos-barra').checked ? '0' : '',
       sorpresa: posicionSorpresaPrevia(llenos),
       nivel: nivelesActivos() ? 'bronce' : '', // la insignia del nivel inicial, como en la tarjeta
       festivo: fest?.clave || '',
@@ -1206,6 +1210,7 @@
       notificaciones_activas: $('#n-notificaciones').checked,
       notificaciones_sin_limite: $('#n-sin-limite').checked,
       clientes_empresa: $('#n-empresa').checked,
+      pide_codigo_cliente: $('#n-codigo-cliente').checked,
     };
     if ($('#n-sello-quitar').checked) cuerpo.sello_url = null;
     if ($('#n-sorpresa-quitar').checked && !$('#n-sorpresa').files[0]) cuerpo.sorpresa_estampa_url = null;

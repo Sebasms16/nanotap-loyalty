@@ -51,7 +51,7 @@ router.get('/clientes', requiereOperador, async (req, res) => {
   const q = String(req.query.q || '').trim().replace(/[,()%*\\]/g, ' ').trim();
   if (q.length < 3) throw new HttpError(400, 'Escriba al menos 3 caracteres para buscar.');
   const telefono = v.normalizarTelefono(q);
-  const filtros = [`correo.ilike.%${q}%`, `nombre.ilike.%${q}%`, `primer_apellido.ilike.%${q}%`, `nombre_comercial.ilike.%${q}%`, `identificacion.ilike.%${q}%`];
+  const filtros = [`correo.ilike.%${q}%`, `nombre.ilike.%${q}%`, `primer_apellido.ilike.%${q}%`, `nombre_comercial.ilike.%${q}%`, `identificacion.ilike.%${q}%`, `codigo_externo.ilike.%${q}%`];
   if (telefono.length >= 4) filtros.push(`telefono.like.%${telefono}%`);
   const { data, error } = await supabase
     .from('clientes')
@@ -124,6 +124,7 @@ router.post('/vista-previa/estampas', requiereOperador, express.raw({ type: 'app
     ruta_paradas: [],
     cashback_porcentaje: Math.min(50, Math.max(0.5, Math.round((Number(req.query.porcentaje) || 5) * 10) / 10)),
     cashback_texto_franja: req.query.texto !== '0',
+    puntos_barra: req.query.barra !== '0', // ?barra=0: puntos sin la barra (solo la foto)
     premios_puntos: String(req.query.metas || '').split(',').map(Number)
       .filter((n) => Number.isInteger(n) && n > 0).slice(0, 12)
       .map((puntos, i) => ({ id: String(i), nombre: String(i), puntos })),

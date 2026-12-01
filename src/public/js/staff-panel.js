@@ -456,7 +456,8 @@
     $('#bloque-compras').hidden = true;
     $('#cliente-nombre').textContent = cliente.nombre;
     // Clientes que son negocios: el nombre comercial (y su cédula) debajo del nombre.
-    const comercial = [cliente.nombre_comercial !== cliente.nombre ? cliente.nombre_comercial : null, cliente.identificacion && `Céd. ${cliente.identificacion}`].filter(Boolean).join(' · ');
+    const comercial = [cliente.codigo_externo && `Cliente N.º ${cliente.codigo_externo}`,
+      cliente.nombre_comercial !== cliente.nombre ? cliente.nombre_comercial : null, cliente.identificacion && `Céd. ${cliente.identificacion}`].filter(Boolean).join(' · ');
     $('#cliente-comercial').textContent = comercial;
     $('#cliente-comercial').hidden = !comercial;
     $('#codigo').value = '';
@@ -581,7 +582,10 @@
       // y los mensajes a clientes, si Nanotap los activó para el negocio
       $('#ir-mensajes').hidden = rol !== 'administrador' || !negocio.notificaciones_activas;
       $('#ir-promos').hidden = rol !== 'administrador' || !negocio.promos_activas;
-      if (negocio.clientes_empresa) {
+      if (negocio.pide_codigo_cliente) {
+        $('label[for="codigo"]').replaceChildren('Código de cliente, cédula o código de la tarjeta');
+        $('#codigo').placeholder = '1043';
+      } else if (negocio.clientes_empresa) {
         $('label[for="codigo"]').replaceChildren('Código de la tarjeta o cédula del local ', el('span', { class: 'opcional' }, '(basta con los 8 caracteres del final del código)'));
         $('#codigo').placeholder = 'D5471AC9 o 3-101-123456';
       }

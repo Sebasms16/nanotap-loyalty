@@ -22,6 +22,12 @@
       <h2>Obtenga su tarjeta digital</h2>
       <p class="suave">Se guarda en Apple Wallet o Google Wallet. No necesita instalar ninguna app.</p>
 
+      <!-- Código de cliente que el negocio ya usa en su sistema (ej. 1043) -->
+      <div class="campo" id="campo-codigo-cliente" hidden>
+        <label for="codigo_cliente" id="etiqueta-codigo-cliente">Código de cliente</label>
+        <input id="codigo_cliente" name="codigo_cliente" type="text" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="Ej. 1043">
+        <p class="ayuda" id="ayuda-codigo-cliente"></p>
+      </div>
       <!-- Clientes que son negocios (ej. pulperías de una distribuidora) -->
       <div class="campo" id="campo-comercial" hidden>
         <label for="nombre_comercial">Nombre de su negocio</label>

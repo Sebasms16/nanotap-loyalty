@@ -60,7 +60,7 @@ router.get('/yo', requiereStaff, async (req, res) => {
     .from('negocios')
     .select('slug, nombre, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, '
       + 'tipo_programa, colones_por_punto, puntos_factura_obligatoria, puntos_tope_compra, cashback_porcentaje, cashback_minimo, '
-      + 'notificaciones_activas, ruta_paradas, promos_activas, clientes_empresa')
+      + 'notificaciones_activas, ruta_paradas, promos_activas, clientes_empresa, pide_codigo_cliente')
     .eq('id', req.staff.negocio_id).single();
   if (error) throw errorDb(error, 'leer negocio del staff');
   // Ruta: el puesto de este usuario (null = organizador: entrega el premio).

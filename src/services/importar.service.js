@@ -7,6 +7,7 @@
 const crypto = require('node:crypto');
 const supabase = require('../db/supabaseClient');
 const qrcode = require('./qrcode.service');
+const { codigoExterno } = require('./clientes.service');
 const v = require('../utils/validacion');
 const log = require('../utils/logger');
 const { HttpError, errorDb } = require('../utils/errores');
@@ -16,8 +17,9 @@ const MAX_FILAS = 3000;
 // Nombres de columna aceptados (sin tildes, en minúscula, con _ en vez de espacios).
 const COLUMNAS = {
   compras: {
-    codigo: ['codigo', 'codigo_qr', 'codigo_cliente', 'tarjeta', 'cliente'],
-    identificacion: ['identificacion', 'cedula', 'cedula_juridica', 'cedula_fisica', 'id_cliente', 'ruc', 'nit'],
+    // El código de la tarjeta o el código de cliente del negocio (ej. 1043): se prueban los dos.
+    codigo: ['codigo', 'codigo_qr', 'codigo_cliente', 'numero_cliente', 'no_cliente', 'num_cliente', 'n_cliente', 'id_cliente', 'tarjeta', 'cliente'],
+    identificacion: ['identificacion', 'cedula', 'cedula_juridica', 'cedula_fisica', 'ruc', 'nit'],
     telefono: ['telefono', 'tel', 'celular', 'whatsapp', 'movil'],
     monto: ['monto', 'total', 'monto_total', 'importe', 'valor', 'venta', 'total_factura'],
     factura: ['factura', 'numero_factura', 'no_factura', 'num_factura', 'n_factura', 'documento', 'consecutivo', 'comprobante'],
@@ -30,13 +32,14 @@ const COLUMNAS = {
     correo: ['correo', 'email', 'correo_electronico', 'e_mail'],
     identificacion: ['identificacion', 'cedula', 'cedula_juridica', 'cedula_fisica', 'ruc', 'nit'],
     nombre_comercial: ['nombre_comercial', 'negocio', 'nombre_del_negocio', 'comercio', 'razon_social', 'empresa', 'local'],
+    codigo_externo: ['codigo_cliente', 'numero_cliente', 'no_cliente', 'num_cliente', 'n_cliente', 'id_cliente', 'codigo'],
   },
 };
 
 // Plantillas que se descargan desde el panel (con una fila de ejemplo).
 const PLANTILLAS = {
-  compras: 'factura,codigo,cedula,telefono,monto\r\nFE-000123,,3101123456,88887777,"125000"\r\n',
-  clientes: 'nombre_comercial,cedula,nombre,primer_apellido,telefono,correo\r\nPulpería La Esquina,3101123456,Ana,Vargas,88887777,ana@correo.com\r\n',
+  compras: 'factura,codigo_cliente,cedula,telefono,monto\r\nFE-000123,1043,3101123456,88887777,"125000"\r\n',
+  clientes: 'codigo_cliente,nombre_comercial,cedula,nombre,primer_apellido,telefono,correo\r\n1043,Pulpería La Esquina,3101123456,Ana,Vargas,88887777,ana@correo.com\r\n',
 };
 
 // --- CSV --------------------------------------------------------------------------
@@ -122,7 +125,7 @@ async function clientesDelNegocio(negocioId) {
   const todos = [];
   for (let desde = 0; ; desde += 1000) {
     const { data, error } = await supabase.from('clientes')
-      .select('id, nombre, primer_apellido, nombre_comercial, telefono, identificacion, codigo_qr')
+      .select('id, nombre, primer_apellido, nombre_comercial, telefono, identificacion, codigo_qr, codigo_externo')
       .eq('negocio_id', negocioId).order('creado_en').range(desde, desde + 999);
     if (error) throw errorDb(error, 'leer clientes para importar');
     todos.push(...data);
@@ -131,14 +134,16 @@ async function clientesDelNegocio(negocioId) {
   const porCodigo = new Map();
   const porTelefono = new Map();
   const porId = new Map();
+  const porExterno = new Map();
   for (const c of todos) {
+    if (c.codigo_externo) porExterno.set(c.codigo_externo, c);
     porCodigo.set(c.codigo_qr.toUpperCase(), c);
     porCodigo.set(c.codigo_qr.slice(-8).toUpperCase(), c); // los 8 del final, como en el staff
     porTelefono.set(c.telefono, c);
     const id = limpiarId(c.identificacion);
     if (id) porId.set(id, porId.has(id) ? 'repetida' : c);
   }
-  return { porCodigo, porTelefono, porId, total: todos.length };
+  return { porCodigo, porTelefono, porId, porExterno, total: todos.length };
 }
 
 const nombreCliente = (c) => c.nombre_comercial || [c.nombre, c.primer_apellido].filter(Boolean).join(' ');
@@ -178,7 +183,11 @@ async function revisarCompras(negocio, texto) {
     const codigo = celda('codigo').toUpperCase();
     const id = limpiarId(celda('identificacion'));
     const tel = v.normalizarTelefono(celda('telefono'));
-    if (codigo) cliente = indice.porCodigo.get(codigo) || null;
+    if (codigo) {
+      let externo = null;
+      try { externo = codigoExterno(codigo); } catch { /* no es un código de cliente */ }
+      cliente = indice.porCodigo.get(codigo) || (externo && indice.porExterno.get(externo)) || null;
+    }
     if (!cliente && id) {
       const c = indice.porId.get(id);
       if (c === 'repetida') { error(`Hay varios clientes con la identificación ${celda('identificacion')}: use el código o el teléfono.`); continue; }
@@ -201,6 +210,7 @@ function revisarClientes(negocio, texto) {
     throw new HttpError(400, 'Al archivo le faltan columnas: teléfono y nombre (o nombre comercial). Descargue la plantilla para ver el formato.');
   }
   const telefonos = new Set();
+  const codigos = new Set();
   const listas = [];
   const errores = [];
   for (const { numero, celdas } of filas) {
@@ -212,7 +222,10 @@ function revisarClientes(negocio, texto) {
       const nombre = v.texto(celda('nombre'), 'nombre', { max: 100 }) || comercial;
       if (!nombre) throw new HttpError(400, 'Falta el nombre.');
       const correoTexto = celda('correo');
+      const externo = codigoExterno(celda('codigo_externo'));
+      if (externo && codigos.has(externo)) throw new HttpError(400, `El código de cliente ${externo} está repetido en el archivo.`);
       telefonos.add(telefono);
+      if (externo) codigos.add(externo);
       listas.push({
         fila: numero, nombre, telefono,
         primer_apellido: v.texto(celda('primer_apellido'), 'primer apellido', { max: 100 }),
@@ -220,6 +233,7 @@ function revisarClientes(negocio, texto) {
         correo: correoTexto ? v.correo(correoTexto) : null,
         identificacion: v.texto(celda('identificacion'), 'identificación', { max: 30 }),
         nombre_comercial: comercial,
+        codigo_externo: externo,
         codigo_qr: qrcode.generarCodigo(negocio.slug),
       });
     } catch (e) {
@@ -265,7 +279,11 @@ async function aplicarClientes(negocio, revision, { archivo, hechoPor }) {
     resultado = data;
   }
   const erroresSql = resultado.resultados.filter((r) => !r.ok)
-    .map((r) => ({ fila: r.fila, error: /codigo_qr/.test(r.error) ? 'No se pudo generar su código. Vuelva a subir el archivo.' : 'No se pudo guardar este cliente.' }));
+    .map((r) => ({
+      fila: r.fila,
+      error: /codigo_externo/.test(r.error) ? 'Ese código de cliente ya lo tiene otro cliente.'
+        : /codigo_qr/.test(r.error) ? 'No se pudo generar su código. Vuelva a subir el archivo.' : 'No se pudo guardar este cliente.',
+    }));
   const errores = [...revision.errores, ...erroresSql].sort((a, b) => a.fila - b.fila);
   await anotar(negocio.id, {
     tipo: 'clientes', archivo, filas: revision.filas, aplicadas: resultado.creados + resultado.actualizados,

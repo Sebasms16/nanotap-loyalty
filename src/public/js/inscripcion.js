@@ -46,6 +46,12 @@
       $('#logo').hidden = false;
     }
     if (negocio.clientes_empresa) modoLocal();
+    if (negocio.pide_codigo_cliente) {
+      $('#campo-codigo-cliente').hidden = false;
+      $('#codigo_cliente').required = true;
+      $('#etiqueta-codigo-cliente').textContent = `Su código de cliente de ${negocio.nombre}`;
+      $('#ayuda-codigo-cliente').textContent = 'El número con que lo tienen registrado (aparece en sus facturas).';
+    }
     if (negocio.reglas?.length) {
       $('#lista-reglas').replaceChildren(...negocio.reglas.map((regla) => el('li', {}, regla)));
       $('#reglas').hidden = false;
@@ -109,6 +115,7 @@
     const error = $('#error-form');
     const campo = (nombre) => form.elements[nombre].value.trim();
 
+    if (!$('#campo-codigo-cliente').hidden && !campo('codigo_cliente')) return mensaje(error, 'Escriba su código de cliente.');
     if (esLocal) {
       if (!campo('nombre_comercial') || !campo('identificacion') || !campo('telefono') || !campo('correo')) {
         return mensaje(error, 'Complete el nombre del local, la cédula jurídica, el teléfono y el correo.');
@@ -137,6 +144,7 @@
           fecha_nacimiento: campo('fecha_nacimiento'),
           identificacion: campo('identificacion'),
           nombre_comercial: campo('nombre_comercial'),
+          codigo_cliente: campo('codigo_cliente'),
           acepto_terminos: true,
         },
       });

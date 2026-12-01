@@ -149,6 +149,10 @@ function datosNegocio(cuerpo, { parcial }) {
     d.cashback_minimo = enteroONulo(cuerpo.cashback_minimo, 'saldo mínimo para usar el cashback', { min: 1, max: 100000000 });
   }
   if (cuerpo.cashback_texto_franja !== undefined) d.cashback_texto_franja = Boolean(cuerpo.cashback_texto_franja);
+  // Puntos: false = la franja de la tarjeta es solo la foto, sin la barra de avance.
+  if (cuerpo.puntos_barra !== undefined) d.puntos_barra = Boolean(cuerpo.puntos_barra);
+  // El formulario pide el código de cliente que el negocio ya usa (se guarda en clientes.codigo_externo).
+  if (cuerpo.pide_codigo_cliente !== undefined) d.pide_codigo_cliente = Boolean(cuerpo.pide_codigo_cliente);
   // Premios sorpresa (estampas): probabilidad por estampa, lista de premios y tope al mes.
   if (cuerpo.sorpresas_activas !== undefined) d.sorpresas_activas = Boolean(cuerpo.sorpresas_activas);
   if (cuerpo.sorpresas_probabilidad !== undefined) {
@@ -296,7 +300,7 @@ router.patch('/:id', requiereOperador, async (req, res) => {
     'sellos_para_premio', 'descripcion_premio', 'reglas', 'estampas_pendientes', 'ocultar_nombre',
     'niveles_activos', 'niveles', 'temporada_meses', 'temporada_inicio', 'inactividad_meses',
     'fondo_estampas_url', 'fondo_estampas_efecto', 'tipo_programa', 'colones_por_punto', 'premios_puntos',
-    'puntos_factura_obligatoria', 'cashback_porcentaje', 'cashback_minimo', 'cashback_texto_franja',
+    'puntos_factura_obligatoria', 'cashback_porcentaje', 'cashback_minimo', 'cashback_texto_franja', 'puntos_barra',
     'sorpresas_activas', 'sorpresas_premios', 'sorpresa_estampa_url', 'notificaciones_activas', 'ruta_paradas', ...CAMPOS_FESTIVO]
     .some((k) => k in datos);
   const tarjetasEnCola = afectaTarjeta ? await refrescarTarjetas(data.id) : 0;
@@ -500,6 +504,7 @@ async function todasLasFilas(construir) {
 const COLUMNAS_CLIENTES = [
   { titulo: 'nombre', valor: (c) => c.nombre },
   { titulo: 'primer_apellido', valor: (c) => c.primer_apellido },
+  { titulo: 'codigo_cliente', valor: (c) => c.codigo_externo },
   { titulo: 'nombre_comercial', valor: (c) => c.nombre_comercial },
   { titulo: 'identificacion', valor: (c) => c.identificacion },
   { titulo: 'segundo_apellido', valor: (c) => c.segundo_apellido },
@@ -546,7 +551,7 @@ router.get('/:slug/clientes/export', requiereStaffUOperador, async (req, res) =>
       .order('creado_en')))
     : aCsv(COLUMNAS_CLIENTES, await todasLasFilas(() => supabase
       .from('clientes')
-      .select('nombre, primer_apellido, segundo_apellido, nombre_comercial, identificacion, telefono, correo, codigo_qr, sellos_actuales, puntos, premios_canjeados, creado_en, importado_en, acepto_terminos')
+      .select('nombre, primer_apellido, segundo_apellido, nombre_comercial, identificacion, codigo_externo, telefono, correo, codigo_qr, sellos_actuales, puntos, premios_canjeados, creado_en, importado_en, acepto_terminos')
       .eq('negocio_id', negocio.id)
       .order('creado_en')));
 

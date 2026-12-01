@@ -162,6 +162,7 @@ function versionTira(negocioDado) {
       ...(negocio.sorpresa_estampa_url ? [`sorpresa:${negocio.sorpresa_estampa_url}`] : []),
       // Con puntos, la barra depende del catálogo (las marcas de cada premio).
       ...(puntos.esPuntos(negocio) ? [`puntos:${puntos.catalogo(negocio).map((p) => p.puntos).join(',')}`] : []),
+      ...(puntos.esPuntos(negocio) && negocio.puntos_barra === false ? ['puntos-sin-barra'] : []),
       // Con cashback, la franja lleva el porcentaje escrito.
       ...(cashback.esCashback(negocio)
         ? [`cashback-foto:${cashback.textoEnFranja(negocio) ? cashback.porcentaje(negocio) : 'sin-texto'}`] : []),
@@ -232,6 +233,10 @@ async function dibujarTira(negocio, llenos, { ancho = 750, alto = 246, sorpresa 
   // Programa de puntos: `llenos` es el saldo y la franja es una barra de avance.
   if (puntos.esPuntos(negocio)) {
     const base = await fondoDelNegocio(negocio, { ancho, alto });
+    // Sin barra: la franja es solo la foto (o el color); el saldo va en los campos de la tarjeta.
+    if (negocio.puntos_barra === false) {
+      return estampas.tiraCashback({ porcentaje: '', texto: false, fondo: fondoSellos(negocio), ancho, alto, base });
+    }
     return estampas.tiraPuntos({
       puntos: Math.max(0, llenos), metas: puntos.catalogo(negocio).map((p) => p.puntos),
       fondo: fondoSellos(negocio), sello: negocio.color_secundario || '#ffffff', tarjeta: negocio.color_primario,

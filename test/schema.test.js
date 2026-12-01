@@ -722,3 +722,27 @@ test('promociones: categorías (sin repetir nombre, al borrarla las promos queda
   assert.deepEqual(r.mas_buscado, [{ termino: 'imperial', veces: 3 }, { termino: 'hielo', veces: 2 }, { termino: 'vino', veces: 1 }]);
   assert.equal(r.visitas, 0); // las búsquedas no son visitas
 });
+
+test('código de cliente del negocio: no se repite en el negocio y se importa con los clientes', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug, pide_codigo_cliente) values ('Celicsa C', 'celicsa-c', true) returning id`)).rows[0].id;
+  const nuevo = (tel, codigo, negocioId = n) => db.query(
+    `insert into clientes (negocio_id, nombre, telefono, correo, codigo_qr, acepto_terminos, codigo_externo) values ($1, 'X', $2, 'x@x.com', $3, true, $4)`,
+    [negocioId, tel, `CEL-2026-${tel}`, codigo]);
+  await nuevo('60000001', '1043');
+  await assert.rejects(nuevo('60000002', '1043'), /duplicate|unique/);
+  await nuevo('60000003', null);
+  await nuevo('60000004', null); // varios sin código, sin problema
+  await nuevo('60000005', '1043', negocioB); // otro negocio puede tener el mismo número
+
+  const filas = [
+    { fila: 2, nombre: 'Pulpería A', telefono: '60000006', codigo_qr: 'CEL-2026-IMP00001', codigo_externo: '2001' },
+    { fila: 3, nombre: 'Repetido', telefono: '60000007', codigo_qr: 'CEL-2026-IMP00002', codigo_externo: '1043' },
+    { fila: 4, nombre: 'Existente', telefono: '60000003', codigo_qr: 'CEL-2026-IMP00003', codigo_externo: '2002' },
+  ];
+  const r = (await db.query(`select importar_clientes($1, $2::jsonb) r`, [n, JSON.stringify(filas)])).rows[0].r;
+  assert.equal(r.creados, 1);
+  assert.equal(r.actualizados, 1);
+  assert.match(r.resultados.find((x) => x.fila === 3).error, /codigo_externo/);
+  // Al que ya existía sin código se le completa.
+  assert.equal((await db.query(`select codigo_externo from clientes where negocio_id = $1 and telefono = '60000003'`, [n])).rows[0].codigo_externo, '2002');
+});

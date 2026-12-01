@@ -16,7 +16,7 @@ const { HttpError, errorDb } = require('../utils/errores');
 const CAMPOS_PUBLICOS_NEGOCIO = 'id, nombre, slug, logo_url, color_primario, color_secundario, sellos_para_premio, descripcion_premio, reglas, activo, '
   + 'niveles_activos, niveles, temporada_meses, temporada_inicio, inactividad_meses, '
   + 'tipo_programa, colones_por_punto, premios_puntos, puntos_factura_obligatoria, cashback_porcentaje, cashback_minimo, '
-  + 'sorpresas_activas, sorpresas_premios, ruta_paradas, clientes_empresa';
+  + 'sorpresas_activas, sorpresas_premios, ruta_paradas, clientes_empresa, pide_codigo_cliente';
 
 async function negocioActivoPorSlug(slug) {
   const { data, error } = await supabase
@@ -35,6 +35,7 @@ function negocioPublico(n) {
     descripcion_premio: niveles.activos(n) ? niveles.configuracion(n)[0].premio : n.descripcion_premio,
     niveles_activos: niveles.activos(n),
     clientes_empresa: Boolean(n.clientes_empresa), // el formulario pide nombre comercial y cédula jurídica
+    pide_codigo_cliente: Boolean(n.pide_codigo_cliente), // y el código de cliente del sistema del negocio
     reglas: reglasDelNegocio(n),
     tipo_programa: n.tipo_programa || 'estampas',
     puntos: puntos.paraMostrar(n, 0), // regla y catálogo; null si no usa puntos
@@ -65,6 +66,19 @@ function codigoCorto(texto) {
   return /^[0-9A-F]{8}$/.test(limpio) ? limpio : null;
 }
 
+// Código de cliente del sistema del negocio (ej. Celicsa: 1043). Sin espacios y en mayúscula; si es
+// solo números, sin ceros a la izquierda ("0043" y "43" son el mismo).
+function codigoExterno(valor, { requerido = false } = {}) {
+  const t = String(valor ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!t) {
+    if (requerido) throw new HttpError(400, 'Escriba su código de cliente.');
+    return null;
+  }
+  if (!/^[0-9A-Z-]{1,20}$/.test(t)) throw new HttpError(400, 'El código de cliente solo lleva números y letras.');
+  return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, '') : t;
+}
+const CODIGO_TOMADO = 'Ese código de cliente ya está registrado con otro teléfono. Revíselo o pídale ayuda a su vendedor.';
+
 // Cédula jurídica (10 dígitos) o física (9): se guarda solo con los dígitos.
 function cedulaJuridica(valor) {
   const digitos = String(valor ?? '').replace(/\D/g, '');
@@ -76,6 +90,17 @@ const soloDigitos = (x) => String(x ?? '').replace(/\D/g, '');
 
 // RF-04: el staff solo ve clientes de su negocio.
 async function clienteDelStaff(idOCodigo, staff) {
+  // Negocios con código de cliente propio: primero se busca por ese código (ej. "1043").
+  if (staff.negocio?.pide_codigo_cliente) {
+    let externo = null;
+    try { externo = codigoExterno(idOCodigo); } catch { /* no es un código de cliente */ }
+    if (externo) {
+      const { data, error } = await supabase.from('clientes').select('*, negocio:negocios(*)')
+        .eq('negocio_id', staff.negocio_id).eq('codigo_externo', externo).maybeSingle();
+      if (error) throw errorDb(error, 'buscar cliente por código de cliente');
+      if (data) return data;
+    }
+  }
   // Cédula (9 a 12 dígitos): en negocios cuyos clientes son locales, se busca por ella.
   const cedula = soloDigitos(idOCodigo);
   if (/^[\d\s-]+$/.test(String(idOCodigo ?? '').trim()) && cedula.length >= 9 && cedula.length <= 12) {
@@ -228,6 +253,7 @@ async function inscribir(negocio, cuerpo) {
     fecha_nacimiento: v.fecha(cuerpo.fecha_nacimiento, 'fecha de nacimiento'),
     identificacion: empresa ? cedulaJuridica(cuerpo.identificacion) : v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
     nombre_comercial: comercial,
+    codigo_externo: negocio.pide_codigo_cliente ? codigoExterno(cuerpo.codigo_cliente, { requerido: true }) : null,
     acepto_terminos: true,
     acepto_terminos_en: new Date().toISOString(),
   };
@@ -241,6 +267,13 @@ async function inscribir(negocio, cuerpo) {
   };
 
   const previo = await buscarExistente();
+  // El código de cliente no se repite: si ya lo tiene otro teléfono, no se inscribe con él.
+  if (datos.codigo_externo) {
+    const { data: duenio, error: e } = await supabase.from('clientes').select('telefono')
+      .eq('negocio_id', negocio.id).eq('codigo_externo', datos.codigo_externo).maybeSingle();
+    if (e) throw errorDb(e, 'revisar código de cliente');
+    if (duenio && duenio.telefono !== datos.telefono) throw new HttpError(409, CODIGO_TOMADO);
+  }
   if (previo) {
     return tarjetaExistente(previo, datos, negocio);
   }
@@ -253,6 +286,7 @@ async function inscribir(negocio, cuerpo) {
       return tarjetaParaCliente(data, negocio, false);
     }
     if (error.code !== '23505') throw errorDb(error, 'insertar cliente');
+    if (/codigo_externo/.test(error.message)) throw new HttpError(409, CODIGO_TOMADO);
     // Violación de unicidad: o chocó el código QR (reintentar) o el mismo
     // teléfono se inscribió en paralelo (devolver ese cliente).
     const carrera = await buscarExistente();
@@ -287,5 +321,5 @@ async function eliminarCliente(clienteId) {
 }
 
 module.exports = {
-  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, codigoCorto, cedulaJuridica, inscribir, tarjetaPorEnlace, eliminarCliente,
+  negocioActivoPorSlug, negocioPublico, clienteConNegocio, clienteDelStaff, codigoCorto, cedulaJuridica, codigoExterno, inscribir, tarjetaPorEnlace, eliminarCliente,
 };
