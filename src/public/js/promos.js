@@ -1,8 +1,9 @@
 // Página pública de promociones (/{slug}/promos): la abren las tarjetas NFC y los QR.
-// Lista → promoción → elegir vendedor → WhatsApp con el mensaje listo.
+// Lista → promoción → pedirla sola, o agregarla al carrito y pedir varias en un solo mensaje →
+// elegir vendedor → WhatsApp con el mensaje listo.
 // ?v=codigo: tarjeta de un vendedor (queda escogido). ?o=nfc|qr: de dónde llegó.
 (function () {
-  const { $, api, el, mensaje, aplicarMarca, slugDeRuta, almacen } = window.NT;
+  const { $, api, el, mensaje, toast, aplicarMarca, slugDeRuta, almacen } = window.NT;
   const slug = slugDeRuta();
   const base = `/api/promos/p/${encodeURIComponent(slug)}`;
   const params = new URLSearchParams(location.search);
@@ -16,19 +17,82 @@
   }
   const claveVendedor = `nt_vendedor_${slug}`;
   const claveNegocio = 'nt_negocio_cliente';
+  const claveCarrito = `nt_carrito_${slug}`;
 
   let datos = null;
   let actual = null; // promoción abierta
+  let cantidad = 1; // cantidad elegida en la promoción abierta
   let elegido = null; // id del vendedor, '' = sin vendedor, null = sin escoger
+  let modo = 'una'; // la hoja de pedir: 'una' (la promoción abierta) o 'carrito'
+
+  // --- Precios -------------------------------------------------------------------------
+  const colones = (n) => `₡${new Intl.NumberFormat('es-CR').format(n)}`;
+  const precioFinal = (p) => p.precio_oferta || p.precio || null;
+  // Oferta grande y en color; el precio normal tachado al lado.
+  function bloquePrecio(p, clase = '') {
+    if (!p.precio && !p.precio_oferta) return null;
+    return el('span', { class: `promos-precio ${clase}` },
+      el('b', {}, colones(precioFinal(p))),
+      p.precio && p.precio_oferta ? el('s', { 'aria-label': `antes ${colones(p.precio)}` }, colones(p.precio)) : null,
+      p.precio_unidad ? el('small', {}, p.precio_unidad) : null);
+  }
+  const etiquetaDescuento = (p) => (p.descuento ? el('span', { class: 'promos-descuento' }, `-${p.descuento} %`) : null);
 
   // Arte de la promoción: su foto; si no tiene, un cuadro con el título (y "PDF" si es un PDF).
   function arte(p, clase) {
-    if (p.imagen_url) return el('img', { class: `promos-arte ${clase}`, src: p.imagen_url, alt: p.titulo, loading: 'lazy' });
-    return el('div', { class: `promos-arte promos-arte-texto ${clase}` },
-      p.pdf_url ? el('span', { class: 'promos-etiqueta-pdf' }, 'PDF') : null,
-      el('strong', {}, p.titulo));
+    const dibujo = p.imagen_url ? el('img', { class: `promos-arte ${clase}`, src: p.imagen_url, alt: p.titulo, loading: 'lazy' })
+      : el('div', { class: `promos-arte promos-arte-texto ${clase}` },
+        p.pdf_url ? el('span', { class: 'promos-etiqueta-pdf' }, 'PDF') : null,
+        el('strong', {}, p.titulo));
+    return el('div', { class: 'promos-arte-caja' }, dibujo, etiquetaDescuento(p));
   }
 
+  // --- Carrito (guardado en este teléfono) ---------------------------------------------
+  let carrito = new Map(); // id de la promoción → cantidad
+  function cargarCarrito() {
+    try {
+      const guardado = JSON.parse(almacen.leer(claveCarrito) || '[]');
+      // Solo las promociones que siguen visibles.
+      carrito = new Map(guardado.filter(([id, n]) => datos.promos.some((p) => p.id === id) && Number.isInteger(n) && n > 0));
+    } catch {
+      carrito = new Map();
+    }
+    guardarCarrito();
+  }
+  function guardarCarrito() {
+    almacen.guardar(claveCarrito, JSON.stringify([...carrito]));
+    const total = [...carrito.values()].reduce((s, n) => s + n, 0);
+    $('#ver-carrito').hidden = total === 0;
+    $('#carrito-cuenta').textContent = String(total);
+    $('#ver-carrito').setAttribute('aria-label', `Ver carrito (${total})`);
+  }
+  const lineasCarrito = () => [...carrito].map(([id, n]) => ({ promo: datos.promos.find((p) => p.id === id), cantidad: n })).filter((l) => l.promo);
+
+  function pintarCarrito() {
+    const lineas = lineasCarrito();
+    const conPrecio = lineas.length && lineas.every((l) => precioFinal(l.promo));
+    const total = conPrecio ? lineas.reduce((s, l) => s + precioFinal(l.promo) * l.cantidad, 0) : null;
+    $('#hoja-carrito').replaceChildren(...lineas.map(({ promo, cantidad: n }) => el('div', { class: 'promos-linea' },
+      el('div', { class: 'promos-linea-info' }, el('b', {}, promo.titulo),
+        precioFinal(promo) ? el('small', {}, `${colones(precioFinal(promo))}${promo.precio_unidad ? ` ${promo.precio_unidad}` : ''}`) : null),
+      contador(n, (nueva) => {
+        if (nueva < 1) carrito.delete(promo.id); else carrito.set(promo.id, nueva);
+        guardarCarrito();
+        if (!carrito.size) return cerrarHoja();
+        pintarCarrito();
+      }, { quitar: true }))),
+    total ? el('div', { class: 'promos-total' }, el('span', {}, 'Total aproximado'), el('b', {}, colones(total))) : null);
+  }
+
+  // − cantidad + ; con quitar, en 1 el "−" quita la promoción del carrito.
+  function contador(n, alCambiar, { quitar = false } = {}) {
+    return el('div', { class: 'promos-contador', role: 'group', 'aria-label': 'Cantidad' },
+      el('button', { type: 'button', 'aria-label': n === 1 && quitar ? 'Quitar' : 'Uno menos', disabled: n <= 1 && !quitar, onclick: () => alCambiar(n - 1) }, n === 1 && quitar ? '×' : '−'),
+      el('span', { 'aria-live': 'polite' }, String(n)),
+      el('button', { type: 'button', 'aria-label': 'Uno más', disabled: n >= 99, onclick: () => alCambiar(n + 1) }, '+'));
+  }
+
+  // --- Lista ---------------------------------------------------------------------------
   function pintarLista() {
     const n = datos.negocio;
     $('#titulo').textContent = n.titulo || 'Promociones para su negocio';
@@ -51,7 +115,7 @@
 
   // --- Buscador y categorías ---------------------------------------------------------
   // Sin tildes ni mayúsculas: "cafe" encuentra "Café".
-  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   let texto = '';
   let categoria = null; // null = todas
   const nombreCategoria = (id) => datos.categorias.find((c) => c.id === id)?.nombre || null;
@@ -76,6 +140,7 @@
     }, arte(p, 'chica'),
     nombreCategoria(p.categoria_id) ? el('span', { class: 'promos-tarjeta-categoria' }, nombreCategoria(p.categoria_id)) : null,
     el('span', { class: 'promos-tarjeta-titulo' }, p.titulo),
+    bloquePrecio(p, 'chico'),
     p.vigencia ? el('span', { class: 'promos-tarjeta-vigencia' }, p.vigencia) : null)));
     const filtrando = Boolean(palabras.length || categoria);
     $('#sin-resultados').hidden = !(filtrando && !lista.length && datos.promos.length);
@@ -114,15 +179,27 @@
     window.scrollTo(0, 0);
   }
 
+  // --- Una promoción -------------------------------------------------------------------
+  function pintarCantidad() {
+    $('#detalle-cantidad').replaceChildren(contador(cantidad, (n) => { cantidad = n; pintarCantidad(); }));
+    const ya = carrito.get(actual.id);
+    $('#agregar').textContent = ya ? `Agregar (lleva ${ya})` : 'Agregar al carrito';
+  }
+
   function abrir(p, empujar) {
     actual = p;
+    cantidad = 1;
     $('#detalle-arte').replaceChildren(arte(p, 'grande'));
     $('#detalle-titulo').textContent = p.titulo;
+    $('#detalle-precio').replaceChildren(...[bloquePrecio(p, 'grande'),
+      p.precio && p.precio_oferta ? el('span', { class: 'promos-ahorro' }, `Ahorra ${colones(p.precio - p.precio_oferta)}`) : null].filter(Boolean));
+    $('#detalle-precio').hidden = !p.precio && !p.precio_oferta;
     $('#detalle-vigencia').textContent = p.vigencia;
     $('#detalle-vigencia').hidden = !p.vigencia;
     $('#detalle-descripcion').textContent = p.descripcion || '';
     $('#detalle-pdf').hidden = !p.pdf_url;
     if (p.pdf_url) $('#detalle-pdf').href = p.pdf_url;
+    pintarCantidad();
     document.title = `${p.titulo} · ${datos.negocio.nombre}`;
     if (empujar) history.pushState({ promo: p.id }, '', `#${p.id}`);
     mostrar('detalle');
@@ -145,17 +222,24 @@
   });
   $('#atras').addEventListener('click', () => history.back());
 
-  // --- Elegir vendedor ------------------------------------------------------------
+  $('#agregar').addEventListener('click', () => {
+    carrito.set(actual.id, Math.min(99, (carrito.get(actual.id) || 0) + cantidad));
+    guardarCarrito();
+    toast(`${cantidad > 1 ? `${cantidad} × ` : ''}${actual.titulo} · en el carrito`, 'exito');
+    cantidad = 1;
+    pintarCantidad();
+  });
+
+  // --- Elegir vendedor y pedir -----------------------------------------------------------
   const iniciales = (nombre) => nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
 
   function opcion(valor, titulo, detalle, sigla) {
-    const nodo = el('button', {
+    return el('button', {
       class: `promos-vendedor${elegido === valor ? ' elegido' : ''}${valor === '' ? ' sin' : ''}`,
       type: 'button', role: 'radio', 'aria-checked': elegido === valor ? 'true' : 'false',
       onclick: () => { elegido = valor; pintarVendedores(); },
     }, el('i', { 'aria-hidden': 'true' }, sigla), el('span', {}, el('b', {}, titulo), detalle ? el('small', {}, detalle) : null),
     el('em', { 'aria-hidden': 'true' }, elegido === valor ? '✓' : ''));
-    return nodo;
   }
 
   function pintarVendedores() {
@@ -165,17 +249,23 @@
     }
     $('#vendedores').replaceChildren(...lista);
     const nombre = datos.vendedores.find((x) => x.id === elegido)?.nombre.split(' ')[0];
-    $('#escribir').textContent = nombre ? `Escribirle a ${nombre}` : 'Escribir por WhatsApp';
+    const todo = modo === 'carrito' && carrito.size > 1;
+    $('#escribir').textContent = nombre ? `${todo ? 'Pedir todo a' : 'Escribirle a'} ${nombre}` : (todo ? 'Pedir todo por WhatsApp' : 'Escribir por WhatsApp');
   }
 
-  function abrirHoja() {
+  function abrirHoja(nuevoModo) {
+    modo = nuevoModo;
     mensaje($('#error-hoja'), '');
     const hayLista = datos.vendedores.length > 0;
     // Sin vendedores registrados: va directo al número general (no hay nada que elegir).
     if (!hayLista) elegido = '';
     $('#vendedores').hidden = !hayLista;
-    $('#hoja-titulo').textContent = hayLista ? '¿Quién es su vendedor?' : `Escríbale a ${datos.negocio.nombre}`;
-    $('#hoja-ayuda').textContent = hayLista ? 'Su mensaje le llega directo por WhatsApp.' : 'Se abre WhatsApp con su mensaje listo.';
+    $('#hoja-carrito').hidden = modo !== 'carrito';
+    if (modo === 'carrito') pintarCarrito();
+    $('#hoja-titulo').textContent = modo === 'carrito' ? 'Su pedido' : (hayLista ? '¿Quién es su vendedor?' : `Escríbale a ${datos.negocio.nombre}`);
+    $('#hoja-ayuda').textContent = modo === 'carrito'
+      ? (hayLista ? 'Revise las cantidades y elija a su vendedor: le llega todo en un solo mensaje.' : 'Revise las cantidades: se abre WhatsApp con todo el pedido.')
+      : (hayLista ? 'Su mensaje le llega directo por WhatsApp.' : 'Se abre WhatsApp con su mensaje listo.');
     $('#negocio-cliente').value = almacen.leer(claveNegocio) || '';
     pintarVendedores();
     $('#hoja').hidden = false;
@@ -187,24 +277,33 @@
     $('#hoja-fondo').hidden = true;
     document.body.classList.remove('sin-scroll');
   }
-  $('#pedir').addEventListener('click', abrirHoja);
+  $('#pedir').addEventListener('click', () => abrirHoja('una'));
+  $('#ver-carrito').addEventListener('click', () => abrirHoja('carrito'));
   $('#cancelar').addEventListener('click', cerrarHoja);
   $('#hoja-fondo').addEventListener('click', cerrarHoja);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#hoja').hidden) cerrarHoja(); });
 
   $('#escribir').addEventListener('click', async () => {
     if (elegido === null) return mensaje($('#error-hoja'), 'Elija a su vendedor de la lista.');
+    const items = modo === 'carrito'
+      ? lineasCarrito().map((l) => ({ promo_id: l.promo.id, cantidad: l.cantidad }))
+      : [{ promo_id: actual.id, cantidad }];
+    if (!items.length) return mensaje($('#error-hoja'), 'Su carrito está vacío.');
     const boton = $('#escribir');
     const negocioCliente = $('#negocio-cliente').value.trim();
     boton.disabled = true;
     try {
       const r = await api(`${base}/pedido`, {
         metodo: 'POST',
-        cuerpo: { promo_id: actual.id, vendedor_id: elegido || null, negocio_cliente: negocioCliente, visitante, origen },
+        cuerpo: { items, vendedor_id: elegido || null, negocio_cliente: negocioCliente, visitante, origen },
       });
-      // Se recuerdan para la próxima vez en este teléfono.
+      // Se recuerdan para la próxima vez en este teléfono; el carrito ya pedido se vacía.
       almacen.guardar(claveVendedor, elegido);
       if (negocioCliente) almacen.guardar(claveNegocio, negocioCliente);
+      if (modo === 'carrito') {
+        carrito.clear();
+        guardarCarrito();
+      }
       location.href = r.url;
     } catch (e) {
       mensaje($('#error-hoja'), e.message);
@@ -239,6 +338,7 @@
       } else if (recordado !== null && (recordado === '' ? n.con_numero_general : r.vendedores.some((x) => x.id === recordado))) {
         elegido = recordado;
       }
+      cargarCarrito();
       $('#carga').hidden = true;
       pintarLista();
       // Si llegó con #promo (ej. compartieron el enlace), se abre esa promoción.

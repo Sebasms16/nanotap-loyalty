@@ -386,6 +386,10 @@ create table if not exists promos_categorias (
 create unique index if not exists idx_promos_categorias_nombre on promos_categorias(negocio_id, lower(nombre));
 -- Al borrar una categoría, sus promociones quedan sin categoría.
 alter table promos add column if not exists categoria_id uuid references promos_categorias(id) on delete set null;
+-- Precios (colones): el normal y el de la oferta (el cliente ve el normal tachado). precio_unidad: "por caja".
+alter table promos add column if not exists precio integer check (precio > 0);
+alter table promos add column if not exists precio_oferta integer check (precio_oferta > 0);
+alter table promos add column if not exists precio_unidad text;
 
 -- Vendedores: cada uno con su WhatsApp. codigo: va en el enlace de sus tarjetas NFC
 -- (/{slug}/promos?v=codigo), para que su cliente lo tenga ya escogido.
@@ -424,6 +428,10 @@ create index if not exists idx_promos_eventos_negocio on promos_eventos(negocio_
 alter table promos_eventos drop constraint if exists promos_eventos_tipo_check;
 alter table promos_eventos add constraint promos_eventos_tipo_check check (tipo in ('visita', 'vista', 'pedido', 'busqueda'));
 alter table promos_eventos add column if not exists termino text;
+-- Carrito: un pedido con varias promociones = un evento 'pedido' por promoción, con el mismo pedido_id
+-- y su cantidad. Un pedido viejo (sin pedido_id) cuenta solo, con cantidad 1.
+alter table promos_eventos add column if not exists pedido_id uuid;
+alter table promos_eventos add column if not exists cantidad integer check (cantidad between 1 and 999);
 
 -- Archivos importados (compras o clientes): quién, cuándo y qué pasó con cada fila.
 create table if not exists importaciones (
@@ -1312,8 +1320,9 @@ as $$
     'visitas', (select count(*) from ev where tipo = 'visita'),
     'visitantes', (select count(distinct visitante) from ev where tipo = 'visita'),
     'vistas', (select count(*) from ev where tipo = 'vista'),
-    'pedidos', (select count(*) from ev where tipo = 'pedido'),
-    'pedidos_sin_vendedor', (select count(*) from ev where tipo = 'pedido' and vendedor_id is null and vendedor_nombre is null),
+    'pedidos', (select count(distinct coalesce(pedido_id::text, id::text)) from ev where tipo = 'pedido'),
+    'unidades', (select coalesce(sum(coalesce(cantidad, 1)), 0) from ev where tipo = 'pedido'),
+    'pedidos_sin_vendedor', (select count(distinct coalesce(pedido_id::text, id::text)) from ev where tipo = 'pedido' and vendedor_id is null and vendedor_nombre is null),
     'negocios', (select count(distinct lower(negocio_cliente)) from ev where tipo = 'pedido' and negocio_cliente is not null),
     'por_origen', json_build_object(
       'nfc', (select count(*) from ev where tipo = 'visita' and origen = 'nfc'),
@@ -1322,12 +1331,13 @@ as $$
     'por_dia', (select coalesce(json_agg(json_build_object(
                    'dia', d.dia,
                    'visitas', (select count(*) from ev where ev.dia = d.dia and tipo = 'visita'),
-                   'pedidos', (select count(*) from ev where ev.dia = d.dia and tipo = 'pedido')) order by d.dia), '[]'::json)
+                   'pedidos', (select count(distinct coalesce(pedido_id::text, id::text)) from ev where ev.dia = d.dia and tipo = 'pedido')) order by d.dia), '[]'::json)
                  from dias d),
     'por_promo', (select coalesce(json_agg(t order by t.pedidos desc, t.vistas desc), '[]'::json) from (
                    select promo_id, max(promo_titulo) as titulo,
                           count(*) filter (where tipo = 'vista') as vistas,
-                          count(*) filter (where tipo = 'pedido') as pedidos
+                          count(*) filter (where tipo = 'pedido') as pedidos,
+                          coalesce(sum(coalesce(cantidad, 1)) filter (where tipo = 'pedido'), 0) as unidades
                      from ev where tipo in ('vista', 'pedido') and promo_titulo is not null
                     group by promo_id, case when promo_id is null then promo_titulo end) t),
     'busquedas', (select count(*) from ev where tipo = 'busqueda'),
@@ -1337,7 +1347,7 @@ as $$
                     group by 1 order by 2 desc, 1 limit 15) t),
     'por_vendedor', (select coalesce(json_agg(t order by t.pedidos desc, t.visitas desc), '[]'::json) from (
                    select vendedor_id, max(vendedor_nombre) as nombre,
-                          count(*) filter (where tipo = 'pedido') as pedidos,
+                          count(distinct coalesce(pedido_id::text, id::text)) filter (where tipo = 'pedido') as pedidos,
                           count(*) filter (where tipo = 'visita') as visitas
                      from ev where vendedor_nombre is not null
                     group by vendedor_id, case when vendedor_id is null then vendedor_nombre end) t)
@@ -1581,6 +1591,30 @@ begin
 end;
 $$;
 
+-- Historial de pedidos de promociones, agrupado: un pedido (carrito) con todas sus promociones.
+create or replace function pedidos_promos(p_negocio_id uuid, p_desde timestamptz, p_limite integer, p_salto integer default 0)
+returns json
+language sql
+stable
+set search_path = public
+as $$
+  with ev as (
+    select *, coalesce(pedido_id::text, id::text) as clave
+      from promos_eventos where negocio_id = p_negocio_id and tipo = 'pedido' and creado_en >= p_desde
+  ),
+  ped as (
+    select clave, min(creado_en) as creado_en, max(negocio_cliente) as negocio_cliente,
+           max(vendedor_nombre) as vendedor_nombre, max(origen) as origen,
+           json_agg(json_build_object('titulo', promo_titulo, 'cantidad', coalesce(cantidad, 1)) order by id) as items
+      from ev group by clave
+  )
+  select json_build_object(
+    'total', (select count(*) from ped),
+    'pedidos', (select coalesce(json_agg(p order by p.creado_en desc), '[]'::json)
+                  from (select * from ped order by creado_en desc limit p_limite offset p_salto) p)
+  );
+$$;
+
 -- =========================================================
 -- SEGURIDAD
 -- RLS sin políticas = la anon/authenticated key de Supabase no puede leer ni
@@ -1614,6 +1648,7 @@ revoke execute on function importar_compras(uuid, jsonb, uuid) from public;
 revoke execute on function importar_clientes(uuid, jsonb) from public;
 revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from public;
 revoke execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) from public;
+revoke execute on function pedidos_promos(uuid, timestamptz, integer, integer) from public;
 revoke execute on function sumar_sello(uuid, uuid, uuid) from public;
 revoke execute on function sumar_parada(uuid, uuid, uuid) from public;
 revoke execute on function resumen_ruta(uuid) from public;
@@ -1654,6 +1689,7 @@ begin
     revoke execute on function importar_clientes(uuid, jsonb) from anon, authenticated;
     revoke execute on function resumen_tarjetas_nfc(uuid, timestamptz) from anon, authenticated;
     revoke execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) from anon, authenticated;
+    revoke execute on function pedidos_promos(uuid, timestamptz, integer, integer) from anon, authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function sumar_sello(uuid, uuid, uuid) to service_role;
@@ -1678,6 +1714,7 @@ begin
     grant execute on function importar_clientes(uuid, jsonb) to service_role;
     grant execute on function resumen_tarjetas_nfc(uuid, timestamptz) to service_role;
     grant execute on function quitar_saldo(uuid, uuid, uuid, integer, text, text) to service_role;
+    grant execute on function pedidos_promos(uuid, timestamptz, integer, integer) to service_role;
   end if;
 end;
 $$;

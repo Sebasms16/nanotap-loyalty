@@ -1,5 +1,6 @@
 // /api/promos — página pública de promociones con pedido por WhatsApp (/p/:slug) y su
 // administración (/admin/:id), que pueden usar el operador y el administrador del negocio.
+const crypto = require('node:crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const env = require('../config/env');
@@ -16,7 +17,8 @@ const router = express.Router();
 
 const CAMPOS_NEGOCIO = 'id, slug, nombre, activo, logo_url, color_primario, color_secundario, promos_activas, '
   + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url, promos_portada_texto';
-const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, categoria_id, creado_en, actualizado_en';
+const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, categoria_id, '
+  + 'precio, precio_oferta, precio_unidad, creado_en, actualizado_en';
 const CAMPOS_CATEGORIA = 'id, nombre, orden';
 const CAMPOS_VENDEDOR = 'id, nombre, zona, telefono, codigo, activo, orden, creado_en';
 
@@ -37,12 +39,13 @@ async function listar(tabla, campos, negocioId) {
 async function registrar(evento) {
   const { error } = await supabase.from('promos_eventos').insert(evento);
   // El análisis no debe impedir que el cliente vea la página o escriba: se anota y se sigue.
-  if (error) log.error('no se pudo registrar el evento de promociones', { negocio_id: evento.negocio_id, operacion: 'evento_promos', error });
+  if (error) log.error('no se pudo registrar el evento de promociones', { negocio_id: [evento].flat()[0]?.negocio_id, operacion: 'evento_promos', error });
 }
 
 const promoPublica = (p) => ({
   id: p.id, titulo: p.titulo, descripcion: p.descripcion, imagen_url: p.imagen_url, pdf_url: p.pdf_url,
   fin: p.fin, vigencia: promos.textoVigencia(p), categoria_id: p.categoria_id,
+  precio: p.precio, precio_oferta: p.precio_oferta, precio_unidad: p.precio_unidad, descuento: promos.porcentajeDescuento(p),
 });
 
 // ---------------------------------------------------------------------------
@@ -116,14 +119,21 @@ router.post('/p/:slug/busqueda', limitePromos, async (req, res) => {
 });
 
 // Pedir por WhatsApp: arma el mensaje, registra el pedido y devuelve el enlace de WhatsApp.
+// Una promoción (promo_id) o un carrito (items: [{promo_id, cantidad}]): todo en un solo mensaje.
 // vendedor_id null = "no tengo vendedor": va al número general del negocio.
 router.post('/p/:slug/pedido', limitePedidos, async (req, res) => {
   const negocio = await negocioPorSlug(req.params.slug);
-  if (!v.esUuid(req.body.promo_id)) throw new HttpError(404, 'Promoción no encontrada.');
-  const { data: promo, error } = await supabase.from('promos').select(CAMPOS_PROMO)
-    .eq('id', req.body.promo_id).eq('negocio_id', negocio.id).maybeSingle();
-  if (error) throw errorDb(error, 'leer promoción');
-  if (!promo || !promos.visible(promo)) throw new HttpError(404, 'Esta promoción ya no está disponible.');
+  const items = promos.itemsDelPedido(req.body);
+  const { data: encontradas, error } = await supabase.from('promos').select(CAMPOS_PROMO)
+    .in('id', items.map((it) => it.promo_id)).eq('negocio_id', negocio.id);
+  if (error) throw errorDb(error, 'leer promociones del pedido');
+  const hoy = promos.hoyCR();
+  const porId = new Map(encontradas.filter((p) => promos.visible(p, hoy)).map((p) => [p.id, p]));
+  const lineas = items.map((it) => ({ promo: porId.get(it.promo_id), cantidad: it.cantidad }));
+  if (lineas.some((l) => !l.promo)) {
+    throw new HttpError(404, items.length > 1 ? 'Una de las promociones del carrito ya no está disponible. Quítela e intente de nuevo.' : 'Esta promoción ya no está disponible.');
+  }
+  const promo = lineas[0].promo;
 
   let vendedor = null;
   if (req.body.vendedor_id) {
@@ -138,17 +148,24 @@ router.post('/p/:slug/pedido', limitePedidos, async (req, res) => {
   if (!telefono) throw new HttpError(409, `Elija a su vendedor de la lista. ${negocio.nombre} todavía no tiene un número general de ventas.`);
 
   const negocioCliente = v.texto(req.body.negocio_cliente, 'nombre de su negocio', { max: 80 });
-  const texto = promos.armarMensaje(promo.mensaje || negocio.promos_mensaje, {
-    vendedor: vendedor?.nombre.split(' ')[0],
-    negocio: negocioCliente,
-    promocion: promo.titulo,
-    vigencia: promo.fin ? ` (vigente hasta el ${promos.fechaLarga(promo.fin)})` : '',
-  });
-  await registrar({
-    negocio_id: negocio.id, tipo: 'pedido', promo_id: promo.id, promo_titulo: promo.titulo,
+  const nombreVendedor = vendedor?.nombre.split(' ')[0];
+  // Una sola promoción (cantidad 1): el mensaje de siempre (o el propio). Varias: la lista con el total.
+  const texto = lineas.length === 1 && lineas[0].cantidad === 1
+    ? promos.armarMensaje(promo.mensaje || negocio.promos_mensaje, {
+      vendedor: nombreVendedor,
+      negocio: negocioCliente,
+      promocion: promo.titulo,
+      vigencia: promo.fin ? ` (vigente hasta el ${promos.fechaLarga(promo.fin)})` : '',
+    })
+    : promos.armarPedido(lineas, { vendedor: nombreVendedor, negocio: negocioCliente });
+  // Un evento por promoción, con el mismo pedido_id: el análisis cuenta un pedido.
+  const pedidoId = crypto.randomUUID();
+  const comun = {
+    negocio_id: negocio.id, tipo: 'pedido', pedido_id: pedidoId,
     vendedor_id: vendedor?.id || null, vendedor_nombre: vendedor?.nombre || null,
     origen: promos.origen(req.body.origen), visitante: promos.visitante(req.body.visitante), negocio_cliente: negocioCliente,
-  });
+  };
+  await registrar(lineas.map((l) => ({ ...comun, promo_id: l.promo.id, promo_titulo: l.promo.titulo, cantidad: l.cantidad })));
   res.json({ url: promos.urlWhatsapp(promos.numeroWhatsapp(telefono), texto), texto });
 });
 
@@ -431,14 +448,15 @@ router.get('/admin/:id/analisis', admin, async (req, res) => {
   res.json(await promos.analisis(req.negocio.id, periodo(req.query.periodo)));
 });
 
-const CAMPOS_PEDIDO = 'creado_en, promo_titulo, vendedor_nombre, negocio_cliente, origen';
+// Pedidos agrupados: cada carrito es un pedido con su lista de promociones (items).
 async function pedidos(negocioId, desde, { limite, desdeFila = 0 }) {
-  const { data, error, count } = await supabase.from('promos_eventos').select(CAMPOS_PEDIDO, { count: 'exact' })
-    .eq('negocio_id', negocioId).eq('tipo', 'pedido').gte('creado_en', desde.toISOString())
-    .order('creado_en', { ascending: false }).range(desdeFila, desdeFila + limite - 1);
+  const { data, error } = await supabase.rpc('pedidos_promos', {
+    p_negocio_id: negocioId, p_desde: desde.toISOString(), p_limite: limite, p_salto: desdeFila,
+  });
   if (error) throw errorDb(error, 'leer historial de pedidos');
-  return { filas: data, total: count };
+  return { filas: data.pedidos, total: data.total };
 }
+const listaItems = (items) => items.map((i) => `${i.cantidad} × ${i.titulo}`).join('; ');
 
 router.get('/admin/:id/pedidos', admin, async (req, res) => {
   const r = promos.rango(periodo(req.query.periodo));
@@ -455,7 +473,8 @@ router.get('/admin/:id/pedidos.csv', admin, async (req, res) => {
   const csv = aCsv([
     { titulo: 'fecha', valor: (f) => fecha(f.creado_en) },
     { titulo: 'negocio del cliente', valor: (f) => f.negocio_cliente },
-    { titulo: 'promoción', valor: (f) => f.promo_titulo },
+    { titulo: 'promociones', valor: (f) => listaItems(f.items) },
+    { titulo: 'cantidad total', valor: (f) => f.items.reduce((s, i) => s + i.cantidad, 0) },
     { titulo: 'vendedor', valor: (f) => f.vendedor_nombre || 'Sin vendedor (número general)' },
     { titulo: 'llegó por', valor: (f) => ({ nfc: 'Tarjeta NFC', qr: 'QR', enlace: 'Enlace' }[f.origen] || 'Enlace') },
   ], filas);

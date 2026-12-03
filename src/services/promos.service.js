@@ -102,6 +102,9 @@ function datosPromo(cuerpo, { parcial = false } = {}) {
   if (!parcial || vino('fin')) d.fin = fechaPromo(cuerpo.fin, 'hasta');
   if (vino('activa')) d.activa = booleano(cuerpo.activa, 'visible');
   if (!parcial || vino('mensaje')) d.mensaje = plantilla(cuerpo.mensaje, 'mensaje de WhatsApp');
+  if (!parcial || vino('precio')) d.precio = colones(cuerpo.precio, 'precio');
+  if (!parcial || vino('precio_oferta')) d.precio_oferta = colones(cuerpo.precio_oferta, 'precio con descuento');
+  if (!parcial || vino('precio_unidad')) d.precio_unidad = v.texto(cuerpo.precio_unidad, 'unidad del precio', { max: 20 });
   if (!parcial || vino('categoria_id')) {
     const c = cuerpo.categoria_id;
     if (c !== null && c !== undefined && c !== '' && !v.esUuid(c)) throw new HttpError(400, 'Esa categoría no es válida.');
@@ -118,10 +121,61 @@ function terminoBusqueda(valor) {
   return t.length >= 2 && t.length <= 60 ? t : null;
 }
 
+// Revisa la promoción ya armada (lo nuevo sobre lo que tenía): fechas en orden y la oferta más barata.
 function revisarFechas(promo) {
   if (promo.inicio && promo.fin && promo.fin < promo.inicio) {
     throw new HttpError(400, 'La fecha "hasta" no puede ser antes de la fecha "desde".');
   }
+  if (promo.precio && promo.precio_oferta && promo.precio_oferta >= promo.precio) {
+    throw new HttpError(400, 'El precio con descuento tiene que ser menor que el precio normal.');
+  }
+}
+
+// --- Precios (colones enteros) -------------------------------------------------------
+// "12 500", "₡12.500" o 12500 → 12500. Vacío = sin precio.
+function colones(valor, campo) {
+  if (valor === null || valor === undefined || valor === '') return null;
+  const n = typeof valor === 'number' ? valor : Number(String(valor).replace(/[₡\s.,]/g, ''));
+  if (!Number.isInteger(n) || n < 1 || n > 100000000) throw new HttpError(400, `El ${campo} no es válido: escríbalo en colones (ej. 12500).`);
+  return n;
+}
+const formatoColones = (n) => `₡${new Intl.NumberFormat('es-CR').format(n)}`;
+// Lo que paga el cliente: el de la oferta, o el normal si no hay oferta.
+const precioFinal = (p) => p.precio_oferta || p.precio || null;
+const porcentajeDescuento = (p) => (p.precio && p.precio_oferta ? Math.round((1 - p.precio_oferta / p.precio) * 100) : null);
+
+// --- Carrito -----------------------------------------------------------------------
+const MAX_ITEMS = 30;
+// [{promo_id, cantidad}] del cuerpo; la misma promoción dos veces se suma.
+function itemsDelPedido(cuerpo) {
+  const crudos = Array.isArray(cuerpo.items) ? cuerpo.items : (cuerpo.promo_id ? [{ promo_id: cuerpo.promo_id, cantidad: 1 }] : []);
+  if (!crudos.length) throw new HttpError(400, 'Elija al menos una promoción.');
+  if (crudos.length > MAX_ITEMS) throw new HttpError(400, `Puede pedir hasta ${MAX_ITEMS} promociones a la vez.`);
+  const suma = new Map();
+  for (const it of crudos) {
+    if (!v.esUuid(it?.promo_id)) throw new HttpError(404, 'Una de las promociones no se encontró.');
+    const cantidad = it.cantidad === undefined ? 1 : Number(it.cantidad);
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 99) throw new HttpError(400, 'La cantidad de cada promoción va de 1 a 99.');
+    suma.set(it.promo_id, Math.min(99, (suma.get(it.promo_id) || 0) + cantidad));
+  }
+  return [...suma].map(([promoId, cantidad]) => ({ promo_id: promoId, cantidad }));
+}
+
+// Mensaje con varias promociones (o una con cantidad): la lista, sus precios y el total si todas tienen precio.
+function armarPedido(lineas, { vendedor, negocio }) {
+  const lista = lineas.map(({ promo, cantidad }) => {
+    const precio = precioFinal(promo);
+    const detalle = precio ? ` (${formatoColones(precio)}${promo.precio_unidad ? ` ${promo.precio_unidad}` : cantidad > 1 ? ' c/u' : ''})` : '';
+    return `• ${cantidad} × ${promo.titulo}${detalle}`;
+  });
+  const conPrecio = lineas.every(({ promo }) => precioFinal(promo));
+  const total = conPrecio ? lineas.reduce((s, { promo, cantidad }) => s + precioFinal(promo) * cantidad, 0) : null;
+  return [
+    `Hola${vendedor ? ` ${vendedor}` : ''}.${negocio ? ` Le escribo de ${negocio}.` : ''} Quiero pedir:`,
+    ...lista,
+    ...(total ? [`Total aproximado: ${formatoColones(total)}`] : []),
+    '¿Me ayuda con el pedido?',
+  ].join('\n');
 }
 
 function datosVendedor(cuerpo, { parcial = false } = {}) {
@@ -227,6 +281,7 @@ async function analisis(negocioId, periodo) {
 
 module.exports = {
   BUCKET, MAX_PROMOS, MAX_VENDEDORES, MAX_CATEGORIAS, nombreCategoria, terminoBusqueda, MENSAJE_PREDETERMINADO, ETIQUETAS, PERIODOS,
+  colones, formatoColones, precioFinal, porcentajeDescuento, itemsDelPedido, armarPedido, MAX_ITEMS,
   hoyCR, fechaLarga, estado, visible, textoVigencia, numeroWhatsapp, armarMensaje, urlWhatsapp,
   datosPromo, revisarFechas, datosVendedor, datosAjustes, origen, visitante, codigoValido, nuevoCodigo,
   esPdf, guardarArchivo, rango, analisis,

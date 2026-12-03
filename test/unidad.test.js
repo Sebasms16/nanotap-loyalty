@@ -1193,3 +1193,46 @@ test('código de cliente del negocio y franja de puntos sin barra', async () => 
   assert.ok(channels.every((c) => c.min === c.max), 'sin barra, la franja es un solo color');
   assert.notEqual(marca.versionTira(conPuntos), marca.versionTira(sinBarra));
 });
+
+test('promociones: precio normal y con descuento, y el carrito en un solo mensaje', () => {
+  const promos = require('../src/services/promos.service');
+  // Precios: en colones, la oferta más barata que el normal.
+  assert.deepEqual(promos.datosPromo({ titulo: 'X', precio: '15 000', precio_oferta: '₡12.500', precio_unidad: 'por caja' }),
+    { titulo: 'X', descripcion: null, inicio: null, fin: null, mensaje: null, categoria_id: null, precio: 15000, precio_oferta: 12500, precio_unidad: 'por caja' });
+  assert.equal(promos.datosPromo({ titulo: 'X', precio: '' }).precio, null);
+  assert.throws(() => promos.datosPromo({ titulo: 'X', precio: 'mucho' }), /colones/);
+  assert.throws(() => promos.datosPromo({ titulo: 'X', precio: 0 }), /colones/);
+  assert.throws(() => promos.revisarFechas({ precio: 10000, precio_oferta: 10000 }), /menor/);
+  assert.doesNotThrow(() => promos.revisarFechas({ precio: null, precio_oferta: 9000 }));
+  assert.equal(promos.porcentajeDescuento({ precio: 15000, precio_oferta: 12500 }), 17);
+  assert.equal(promos.porcentajeDescuento({ precio_oferta: 12500 }), null);
+  assert.equal(promos.precioFinal({ precio: 15000, precio_oferta: 12500 }), 12500);
+  assert.equal(promos.precioFinal({ precio: 15000 }), 15000);
+
+  // Carrito: la misma promoción dos veces se suma; una sola promoción vieja (promo_id) también sirve.
+  const a = '11111111-1111-4111-8111-111111111111';
+  const b = '22222222-2222-4222-8222-222222222222';
+  assert.deepEqual(promos.itemsDelPedido({ items: [{ promo_id: a, cantidad: 2 }, { promo_id: b }, { promo_id: a, cantidad: 1 }] }),
+    [{ promo_id: a, cantidad: 3 }, { promo_id: b, cantidad: 1 }]);
+  assert.deepEqual(promos.itemsDelPedido({ promo_id: a }), [{ promo_id: a, cantidad: 1 }]);
+  assert.throws(() => promos.itemsDelPedido({ items: [] }), /al menos una/);
+  assert.throws(() => promos.itemsDelPedido({ items: [{ promo_id: a, cantidad: 0 }] }), /1 a 99/);
+  assert.throws(() => promos.itemsDelPedido({ items: [{ promo_id: 'x' }] }), /no se encontró/);
+
+  // El mensaje: la lista con cantidades y precios, y el total si todas tienen precio.
+  const caja = { titulo: '2x1 en cajas de 24', precio: 15000, precio_oferta: 12500, precio_unidad: 'por caja' };
+  const combo = { titulo: 'Combo Fin de Año', precio_oferta: 45000 };
+  const texto = promos.armarPedido([{ promo: caja, cantidad: 2 }, { promo: combo, cantidad: 1 }], { vendedor: 'Carlos', negocio: 'Pulpería La Esquina' });
+  assert.equal(texto.replace(/ | /g, ' '), [
+    'Hola Carlos. Le escribo de Pulpería La Esquina. Quiero pedir:',
+    '• 2 × 2x1 en cajas de 24 (₡12 500 por caja)',
+    '• 1 × Combo Fin de Año (₡45 000)',
+    'Total aproximado: ₡70 000',
+    '¿Me ayuda con el pedido?',
+  ].join('\n'));
+  // Sin precio en alguna, no hay total; sin vendedor ni negocio, el saludo queda corto.
+  const sinTotal = promos.armarPedido([{ promo: caja, cantidad: 1 }, { promo: { titulo: 'Catálogo' }, cantidad: 3 }], {});
+  assert.match(sinTotal, /^Hola\. Quiero pedir:/);
+  assert.match(sinTotal, /• 3 × Catálogo\n/);
+  assert.doesNotMatch(sinTotal, /Total/);
+});

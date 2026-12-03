@@ -19,6 +19,12 @@
   const vigencia = (p) => (p.inicio || p.fin ? `${p.inicio ? fechaCorta(p.inicio) : 'Ya'} → ${p.fin ? fechaCorta(p.fin) : 'sin fin'}` : 'Siempre');
   const iniciales = (nombre) => nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
   const telefonoBonito = (t) => (t.length === 8 ? `${t.slice(0, 4)}-${t.slice(4)}` : `+${t}`);
+  const colones = (n) => `₡${numero.format(n)}`;
+  // Precio en la lista del panel: la oferta y el normal tachado.
+  const precioCorto = (p) => (p.precio || p.precio_oferta ? [
+    el('b', {}, colones(p.precio_oferta || p.precio)),
+    p.precio && p.precio_oferta ? el('s', {}, colones(p.precio)) : null,
+    p.precio_unidad ? ` ${p.precio_unidad}` : null] : null);
   const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const cambio = (actual, anterior) => {
     if (!anterior) return actual ? 'nuevo' : '';
@@ -150,6 +156,9 @@
       const fin = el('input', { type: 'date', value: p?.fin || '' });
       const foto = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
       const pdf = el('input', { type: 'file', accept: 'application/pdf' });
+      const precio = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'Ej. 15000', value: p?.precio ?? '' });
+      const oferta = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'Ej. 12500', value: p?.precio_oferta ?? '' });
+      const unidad = el('input', { type: 'text', maxlength: 20, placeholder: 'Ej. por caja', value: p?.precio_unidad || '' });
       const categoria = el('select', {}, el('option', { value: '' }, 'Sin categoría'),
         ...estado.categorias.map((c) => el('option', { value: c.id, selected: p?.categoria_id === c.id }, c.nombre)));
       const propio = el('textarea', { rows: 2, maxlength: 500, placeholder: estado.ajustes.promos_mensaje || estado.mensaje_predeterminado });
@@ -170,6 +179,10 @@
       const form = el('form', { class: 'pa-form', novalidate: true },
         el('div', { class: 'fila' }, campo('Título', titulo), campo('Categoría', categoria, estado.categorias.length ? null : 'Créelas abajo, en «Categorías».')),
         el('div', { class: 'fila' }, campo('Desde (opcional)', inicio), campo('Hasta (opcional)', fin)),
+        el('div', { class: 'fila' },
+          campo('Precio normal ₡ (opcional)', precio, 'Con descuento, se ve tachado.'),
+          campo('Precio con descuento ₡ (opcional)', oferta, 'El que paga el cliente; se ve grande y en color.'),
+          campo('Unidad (opcional)', unidad)),
         campo('Descripción (opcional)', descripcion),
         el('div', { class: 'fila' },
           campo(p?.imagen_url ? 'Cambiar la foto' : 'Foto', foto, 'JPG, PNG o WebP. Se ve en la lista y en grande al abrirla.'),
@@ -191,7 +204,8 @@
         }
         guardar.disabled = true;
         try {
-          const datos = { titulo: titulo.value, descripcion: descripcion.value, inicio: inicio.value || null, fin: fin.value || null, mensaje: propio.value, categoria_id: categoria.value || null };
+          const datos = { titulo: titulo.value, descripcion: descripcion.value, inicio: inicio.value || null, fin: fin.value || null, mensaje: propio.value, categoria_id: categoria.value || null,
+            precio: precio.value.trim() || null, precio_oferta: oferta.value.trim() || null, precio_unidad: unidad.value };
           const r = p ? await llamar(`/promos/${p.id}`, { metodo: 'PATCH', cuerpo: datos })
             : await llamar('/promos', { metodo: 'POST', cuerpo: datos });
           const problemas = [];
@@ -243,7 +257,8 @@
       const editar = () => fila.replaceChildren(formularioPromo(p, () => fila.replaceWith(filaPromo(p, i))));
       const ver = el('div', { class: 'pa-promo-info' },
         el('b', {}, p.titulo, nombreCategoria(p.categoria_id) ? el('span', { class: 'pa-categoria' }, nombreCategoria(p.categoria_id)) : null),
-        el('span', { class: 'suave' }, `${vigencia(p)} · ${p.pdf_url ? (p.imagen_url ? 'Foto y PDF' : 'PDF') : p.imagen_url ? 'Foto' : 'Solo texto'}`));
+        el('span', { class: 'suave' }, `${vigencia(p)} · ${p.pdf_url ? (p.imagen_url ? 'Foto y PDF' : 'PDF') : p.imagen_url ? 'Foto' : 'Solo texto'}`),
+        precioCorto(p) ? el('span', { class: 'pa-precio' }, ...precioCorto(p)) : null);
       fila.append(mini, ver,
         el('span', { class: `pa-estado ${claseEstado}` }, textoEstado),
         el('span', { class: 'pa-cifras', title: 'Últimos 30 días' }, el('b', {}, numero.format(p.vistas_30d)), ' vistas · ', el('b', {}, numero.format(p.pedidos_30d)), ' pedidos'),
@@ -549,7 +564,7 @@
       const filas = r.pedidos.map((f) => el('tr', {},
         el('td', {}, fechaHora(f.creado_en)),
         el('td', {}, f.negocio_cliente || el('span', { class: 'suave' }, '—')),
-        el('td', {}, f.promo_titulo),
+        el('td', {}, el('div', { class: 'pa-items' }, ...f.items.map((i) => el('span', {}, el('b', {}, `${i.cantidad} ×`), ` ${i.titulo}`)))),
         el('td', {}, f.vendedor_nombre || el('span', { class: 'suave' }, 'Sin vendedor')),
         el('td', {}, ORIGENES[f.origen] || 'Enlace')));
       const paginas = r.paginas > 1 ? el('div', { class: 'fila', style: 'align-items:center;margin-top:0.75rem' },
@@ -559,7 +574,7 @@
       caja.replaceChildren(
         el('h3', {}, `Pedidos por WhatsApp (${numero.format(r.total)})`),
         r.total ? el('div', { class: 'tabla-scroll' }, el('table', {},
-          el('thead', {}, el('tr', {}, ...['Fecha', 'Negocio del cliente', 'Promoción', 'Vendedor', 'Llegó por'].map((t) => el('th', {}, t)))),
+          el('thead', {}, el('tr', {}, ...['Fecha', 'Negocio del cliente', 'Promociones', 'Vendedor', 'Llegó por'].map((t) => el('th', {}, t)))),
           el('tbody', {}, ...filas))) : el('p', { class: 'suave' }, 'Todavía no hay pedidos en este período.'),
         ...[paginas].filter(Boolean));
     }

@@ -746,3 +746,36 @@ test('código de cliente del negocio: no se repite en el negocio y se importa co
   // Al que ya existía sin código se le completa.
   assert.equal((await db.query(`select codigo_externo from clientes where negocio_id = $1 and telefono = '60000003'`, [n])).rows[0].codigo_externo, '2002');
 });
+
+test('promociones: precios en la promoción y un carrito cuenta como un pedido', async () => {
+  const n = (await db.query(`insert into negocios (nombre, slug, promos_activas) values ('Carrito', 'carrito', true) returning id`)).rows[0].id;
+  const nueva = async (titulo, precio, oferta) => (await db.query(
+    `insert into promos (negocio_id, titulo, precio, precio_oferta) values ($1, $2, $3, $4) returning id`, [n, titulo, precio, oferta])).rows[0].id;
+  const p1 = await nueva('2x1', 15000, 12500);
+  const p2 = await nueva('Combo', null, 45000);
+  await assert.rejects(nueva('Mala', 0, null), /check/);
+
+  // Un carrito con dos promociones (mismo pedido_id) y un pedido suelto de antes (sin pedido_id).
+  const pedido = '44444444-4444-4444-8444-444444444444';
+  await db.query(`insert into promos_eventos (negocio_id, tipo, promo_id, promo_titulo, pedido_id, cantidad, vendedor_nombre, negocio_cliente)
+    values ($1, 'pedido', $2, '2x1', $4, 2, 'Carlos', 'Pulpería A'), ($1, 'pedido', $3, 'Combo', $4, 1, 'Carlos', 'Pulpería A')`, [n, p1, p2, pedido]);
+  await db.query(`insert into promos_eventos (negocio_id, tipo, promo_id, promo_titulo) values ($1, 'pedido', $2, '2x1')`, [n, p1]);
+  await assert.rejects(db.query(`insert into promos_eventos (negocio_id, tipo, cantidad) values ($1, 'pedido', 0)`, [n]), /check/);
+
+  const a = (await db.query(`select analisis_promos($1, now() - interval '1 day', now() + interval '1 minute') r`, [n])).rows[0].r;
+  assert.equal(a.pedidos, 2); // el carrito cuenta una vez
+  assert.equal(a.unidades, 4);
+  assert.equal(a.pedidos_sin_vendedor, 1);
+  assert.deepEqual(a.por_promo.map((x) => [x.titulo, x.pedidos, x.unidades]).sort(), [['2x1', 2, 3], ['Combo', 1, 1]]);
+  assert.deepEqual(a.por_vendedor.map((x) => [x.nombre, x.pedidos]), [['Carlos', 1]]);
+  assert.equal(a.por_dia.reduce((s, d) => s + d.pedidos, 0), 2);
+
+  // Historial: cada pedido con su lista de promociones.
+  const h = (await db.query(`select pedidos_promos($1, now() - interval '1 day', 50, 0) r`, [n])).rows[0].r;
+  assert.equal(h.total, 2);
+  const carrito = h.pedidos.find((x) => x.items.length === 2);
+  assert.deepEqual(carrito.items, [{ titulo: '2x1', cantidad: 2 }, { titulo: 'Combo', cantidad: 1 }]);
+  assert.equal(carrito.negocio_cliente, 'Pulpería A');
+  assert.deepEqual(h.pedidos.find((x) => x.items.length === 1).items, [{ titulo: '2x1', cantidad: 1 }]);
+  assert.equal((await db.query(`select pedidos_promos($1, now() - interval '1 day', 1, 1) r`, [n])).rows[0].r.pedidos.length, 1);
+});

@@ -12,6 +12,10 @@
     <button class="promos-atras" id="atras" type="button" aria-label="Volver a las promociones" hidden>‹</button>
     <img id="logo" alt="" hidden>
     <span id="nombre-cabeza" class="promos-nombre" hidden></span>
+    <button class="promos-carrito" id="ver-carrito" type="button" aria-label="Ver carrito" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h7.6a2 2 0 0 0 2-1.5L20.5 8H6.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.4" fill="currentColor"/><circle cx="17" cy="20" r="1.4" fill="currentColor"/></svg>
+      <span id="carrito-cuenta">0</span>
+    </button>
   </header>
 
   <main>
@@ -43,11 +47,16 @@
       <div id="detalle-arte"></div>
       <div class="promos-detalle">
         <h2 id="detalle-titulo"></h2>
+        <div class="promos-detalle-precio" id="detalle-precio" hidden></div>
         <span class="promos-vigencia" id="detalle-vigencia" hidden></span>
         <p id="detalle-descripcion" class="promos-descripcion"></p>
         <a class="boton secundario bloque" id="detalle-pdf" target="_blank" rel="noopener" hidden>Ver el PDF completo</a>
       </div>
       <div class="promos-pie">
+        <div class="promos-pie-fila">
+          <div id="detalle-cantidad"></div>
+          <button class="boton secundario promos-agregar" id="agregar" type="button">Agregar al carrito</button>
+        </div>
         <button class="boton bloque grande boton-whatsapp" id="pedir" type="button">Pedir por WhatsApp</button>
       </div>
     </section>
@@ -59,6 +68,7 @@
     <div class="promos-asa"></div>
     <h2 id="hoja-titulo">¿Quién es su vendedor?</h2>
     <p class="suave" id="hoja-ayuda">Su mensaje le llega directo por WhatsApp.</p>
+    <div id="hoja-carrito" class="promos-carrito-lista" hidden></div>
     <div id="vendedores" class="promos-vendedores" role="radiogroup" aria-labelledby="hoja-titulo"></div>
     <div class="campo">
       <label for="negocio-cliente">Nombre de su negocio <span class="opcional">(opcional)</span></label>
