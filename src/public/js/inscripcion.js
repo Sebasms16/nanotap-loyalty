@@ -8,8 +8,8 @@
   $('#link-privacidad').href = `/${slug}/privacidad`;
   $('#link-consulta').href = `/${slug}/consulta`;
 
-  // Clientes que son locales: piden el nombre del local y la cédula jurídica (obligatorios);
-  // el nombre de quien atiende es opcional y no se piden apellidos ni fecha de nacimiento.
+  // Clientes que son locales: piden el nombre del local (obligatorio) y, opcionales, la cédula
+  // jurídica y el nombre de quien atiende; no se piden apellidos ni fecha de nacimiento.
   let esLocal = false;
   function modoLocal() {
     esLocal = true;
@@ -18,8 +18,8 @@
     $('label[for="nombre_comercial"]').textContent = 'Nombre del local';
     $('label[for="nombre"]').replaceChildren('Nombre del encargado ', el('span', { class: 'opcional' }, '(opcional)'));
     for (const id of ['primer_apellido', 'segundo_apellido', 'fecha_nacimiento']) $(`#${id}`).closest('.campo').hidden = true;
-    $('label[for="identificacion"]').replaceChildren('Cédula jurídica');
-    $('#identificacion').required = true;
+    $('label[for="identificacion"]').replaceChildren('Cédula jurídica ', el('span', { class: 'opcional' }, '(opcional)'));
+    $('#identificacion').required = false;
     $('#identificacion').placeholder = '3-101-123456';
     // La cédula sube al lado del nombre del local.
     $('#campo-comercial').after($('#identificacion').closest('.campo'));
@@ -117,8 +117,8 @@
 
     if (!$('#campo-codigo-cliente').hidden && !campo('codigo_cliente')) return mensaje(error, 'Escriba su código de cliente.');
     if (esLocal) {
-      if (!campo('nombre_comercial') || !campo('identificacion') || !campo('telefono') || !campo('correo')) {
-        return mensaje(error, 'Complete el nombre del local, la cédula jurídica, el teléfono y el correo.');
+      if (!campo('nombre_comercial') || !campo('telefono') || !campo('correo')) {
+        return mensaje(error, 'Complete el nombre del local, el teléfono y el correo.');
       }
     } else if (!campo('nombre') || !campo('primer_apellido') || !campo('telefono') || !campo('correo')) {
       return mensaje(error, 'Complete nombre, primer apellido, teléfono y correo.');

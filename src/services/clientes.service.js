@@ -80,8 +80,10 @@ function codigoExterno(valor, { requerido = false } = {}) {
 const CODIGO_TOMADO = 'Ese código de cliente ya está registrado con otro teléfono. Revíselo o pídale ayuda a su vendedor.';
 
 // Cédula jurídica (10 dígitos) o física (9): se guarda solo con los dígitos.
-function cedulaJuridica(valor) {
+// Opcional en la inscripción (requerido: false): vacía = null; escrita, tiene que ser válida.
+function cedulaJuridica(valor, { requerido = true } = {}) {
   const digitos = String(valor ?? '').replace(/\D/g, '');
+  if (!digitos && !requerido) return null;
   if (!digitos) throw new HttpError(400, 'Escriba la cédula jurídica del local.');
   if (digitos.length < 9 || digitos.length > 12) throw new HttpError(400, 'Revise la cédula: la jurídica tiene 10 dígitos (ej. 3-101-123456).');
   return digitos;
@@ -239,8 +241,8 @@ async function inscribir(negocio, cuerpo) {
   if (cuerpo.acepto_terminos !== true) {
     throw new HttpError(400, 'Debe aceptar los términos y el tratamiento de sus datos para continuar.');
   }
-  // Clientes que son negocios (ej. pulperías): el nombre del local y la cédula jurídica son
-  // obligatorios; el nombre de quien atiende es opcional (si falta, se usa el del local).
+  // Clientes que son negocios (ej. pulperías): el nombre del local es obligatorio;
+  // la cédula jurídica y el nombre de quien atiende son opcionales (si falta el nombre, se usa el del local).
   const empresa = Boolean(negocio.clientes_empresa);
   const comercial = empresa ? v.texto(cuerpo.nombre_comercial, 'nombre del local', { requerido: true, max: 80 }) : null;
   const datos = {
@@ -251,7 +253,7 @@ async function inscribir(negocio, cuerpo) {
     telefono: v.telefono(cuerpo.telefono),
     correo: v.correo(cuerpo.correo),
     fecha_nacimiento: v.fecha(cuerpo.fecha_nacimiento, 'fecha de nacimiento'),
-    identificacion: empresa ? cedulaJuridica(cuerpo.identificacion) : v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
+    identificacion: empresa ? cedulaJuridica(cuerpo.identificacion, { requerido: false }) : v.texto(cuerpo.identificacion, 'identificación', { max: 30 }),
     nombre_comercial: comercial,
     codigo_externo: negocio.pide_codigo_cliente ? codigoExterno(cuerpo.codigo_cliente, { requerido: true }) : null,
     acepto_terminos: true,

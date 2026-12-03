@@ -1138,6 +1138,10 @@ test('clientes que son locales: cédula jurídica y el nombre del local en la ta
   assert.equal(clientes.cedulaJuridica('1 1111 1111'), '111111111');
   assert.throws(() => clientes.cedulaJuridica(''), /cédula jurídica/);
   assert.throws(() => clientes.cedulaJuridica('12345'), /10 dígitos/);
+  // En la inscripción es opcional: vacía no da error, pero escrita tiene que ser válida.
+  assert.equal(clientes.cedulaJuridica('', { requerido: false }), null);
+  assert.equal(clientes.cedulaJuridica(' 3-101-123456 ', { requerido: false }), '3101123456');
+  assert.throws(() => clientes.cedulaJuridica('123', { requerido: false }), /10 dígitos/);
 
   const local = { ...cliente, nombre: 'Ana', nombre_comercial: 'Pulpería La Esquina', identificacion: '3101123456', sellos_actuales: 3 };
   // Apple: el local es el primer campo de la fila de abajo (abajo a la izquierda) y va también al reverso.
