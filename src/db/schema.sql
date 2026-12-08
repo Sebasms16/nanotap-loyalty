@@ -168,6 +168,9 @@ alter table negocios add column if not exists clientes_empresa boolean not null 
 alter table negocios add column if not exists notificaciones_sin_limite boolean not null default false;
 -- Portada de la página de promociones: false = solo la foto, sin el título ni la franja oscura encima.
 alter table negocios add column if not exists promos_portada_texto boolean not null default true;
+-- Horario de pedidos de la página de promociones: {activo, dias: {"1": {desde: "08:00", hasta: "17:00"}, …}}
+-- (1 = lunes … 7 = domingo; el día que no está, no se reciben). Fuera de horario no se puede pedir.
+alter table negocios add column if not exists promos_horario jsonb;
 -- Puntos: false = la franja de la tarjeta es solo la foto (o el color), sin la barra de avance encima.
 alter table negocios add column if not exists puntos_barra boolean not null default true;
 -- El formulario pide el código de cliente que el negocio ya usa en su sistema (ej. 1043); se guarda en

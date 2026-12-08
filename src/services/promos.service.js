@@ -131,6 +131,79 @@ function revisarFechas(promo) {
   }
 }
 
+// --- Horario de pedidos (hora de Costa Rica) ---------------------------------------------
+// {activo, dias: {"1": {desde: "08:00", hasta: "17:00"}, …}}; 1 = lunes … 7 = domingo. El día que no está, cerrado.
+const DIAS_CORTOS = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const DIAS_LARGOS = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function horarioPromos(valor) {
+  if (valor === null) return null;
+  if (typeof valor !== 'object' || Array.isArray(valor)) throw new HttpError(400, 'El horario no es válido.');
+  const dias = {};
+  for (let d = 1; d <= 7; d++) {
+    const x = valor.dias?.[d] ?? valor.dias?.[String(d)];
+    if (!x) continue;
+    if (!HORA_RE.test(x.desde) || !HORA_RE.test(x.hasta) || x.desde >= x.hasta) {
+      throw new HttpError(400, `Revise el horario del ${DIAS_LARGOS[d]}: la hora de cierre tiene que ser después de la de apertura.`);
+    }
+    dias[d] = { desde: x.desde, hasta: x.hasta };
+  }
+  const activo = valor.activo === true;
+  if (activo && !Object.keys(dias).length) throw new HttpError(400, 'Marque al menos un día en el horario de pedidos.');
+  return { activo, dias };
+}
+
+// "08:00" → "8:00 a. m."; "17:30" → "5:30 p. m."
+function horaBonita(hhmm) {
+  const [h, m] = hhmm.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a. m.' : 'p. m.'}`;
+}
+
+// Días seguidos con el mismo horario se juntan: "Lun a vie, 8:00 a. m. a 5:00 p. m. · Sáb, 8:00 a. m. a 12:00 p. m."
+function resumenHorario(horario) {
+  const tramos = [];
+  for (let d = 1; d <= 7; d++) {
+    const x = horario.dias[d];
+    if (!x) continue;
+    const ultimo = tramos.at(-1);
+    if (ultimo && ultimo.hasta === d - 1 && ultimo.desdeH === x.desde && ultimo.hastaH === x.hasta) ultimo.hasta = d;
+    else tramos.push({ desde: d, hasta: d, desdeH: x.desde, hastaH: x.hasta });
+  }
+  return tramos.map((t) => `${t.desde === t.hasta ? DIAS_CORTOS[t.desde] : `${DIAS_CORTOS[t.desde]} a ${DIAS_CORTOS[t.hasta].toLowerCase()}`}, `
+    + `${horaBonita(t.desdeH)} a ${horaBonita(t.hastaH)}`).join(' · ');
+}
+
+function ahoraCR(fecha) {
+  const partes = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Costa_Rica', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(fecha).map((p) => [p.type, p.value]));
+  const dia = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(partes.weekday) + 1;
+  return { dia, hora: `${partes.hour}:${partes.minute}` };
+}
+
+// ¿Se reciben pedidos ahora? null = sin horario (siempre). Si está cerrado, cuándo abre.
+function estadoHorario(horario, fecha = new Date()) {
+  if (!horario?.activo) return null;
+  const { dia, hora } = ahoraCR(fecha);
+  const hoy = horario.dias[dia];
+  const abierto = Boolean(hoy && hora >= hoy.desde && hora < hoy.hasta);
+  let proxima = null;
+  if (!abierto) {
+    if (hoy && hora < hoy.desde) proxima = `hoy a las ${horaBonita(hoy.desde)}`;
+    else {
+      for (let i = 1; i <= 7; i++) {
+        const d = ((dia - 1 + i) % 7) + 1;
+        if (horario.dias[d]) {
+          proxima = `${i === 1 ? 'mañana' : `el ${DIAS_LARGOS[d]}`} a las ${horaBonita(horario.dias[d].desde)}`;
+          break;
+        }
+      }
+    }
+  }
+  return { abierto, texto: resumenHorario(horario), proxima };
+}
+
 // --- Precios (colones enteros) -------------------------------------------------------
 // "12 500", "₡12.500" o 12500 → 12500. Vacío = sin precio.
 function colones(valor, campo) {
@@ -199,6 +272,7 @@ function datosAjustes(cuerpo, { operador = false } = {}) {
   }
   if (vino('promos_mensaje')) d.promos_mensaje = plantilla(cuerpo.promos_mensaje, 'mensaje de WhatsApp');
   if (vino('promos_portada_texto')) d.promos_portada_texto = booleano(cuerpo.promos_portada_texto, 'texto sobre la portada');
+  if (vino('promos_horario')) d.promos_horario = horarioPromos(cuerpo.promos_horario);
   if (vino('promos_activas')) {
     if (!operador) throw new HttpError(403, 'Solo Nanotap puede activar o desactivar las promociones.');
     d.promos_activas = booleano(cuerpo.promos_activas, 'promociones activas');
@@ -282,6 +356,7 @@ async function analisis(negocioId, periodo) {
 module.exports = {
   BUCKET, MAX_PROMOS, MAX_VENDEDORES, MAX_CATEGORIAS, nombreCategoria, terminoBusqueda, MENSAJE_PREDETERMINADO, ETIQUETAS, PERIODOS,
   colones, formatoColones, precioFinal, porcentajeDescuento, itemsDelPedido, armarPedido, MAX_ITEMS,
+  horarioPromos, horaBonita, resumenHorario, estadoHorario,
   hoyCR, fechaLarga, estado, visible, textoVigencia, numeroWhatsapp, armarMensaje, urlWhatsapp,
   datosPromo, revisarFechas, datosVendedor, datosAjustes, origen, visitante, codigoValido, nuevoCodigo,
   esPdf, guardarArchivo, rango, analisis,

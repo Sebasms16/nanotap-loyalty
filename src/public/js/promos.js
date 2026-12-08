@@ -18,6 +18,10 @@
   const claveVendedor = `nt_vendedor_${slug}`;
   const claveNegocio = 'nt_negocio_cliente';
   const claveCarrito = `nt_carrito_${slug}`;
+  // Llegó por el enlace (o la tarjeta NFC) de un vendedor: se recuerda, y desde entonces solo ve a ese vendedor.
+  const claveVendedorFijo = `nt_vendedor_fijo_${slug}`;
+  let horario = null; // {abierto, texto, proxima} o null (sin horario)
+  const cerrado = () => Boolean(horario && !horario.abierto);
 
   let datos = null;
   let actual = null; // promoción abierta
@@ -251,6 +255,9 @@
     const nombre = datos.vendedores.find((x) => x.id === elegido)?.nombre.split(' ')[0];
     const todo = modo === 'carrito' && carrito.size > 1;
     $('#escribir').textContent = nombre ? `${todo ? 'Pedir todo a' : 'Escribirle a'} ${nombre}` : (todo ? 'Pedir todo por WhatsApp' : 'Escribir por WhatsApp');
+    // Fuera de horario el botón queda apagado (el servidor tampoco lo dejaría pasar).
+    $('#escribir').disabled = cerrado();
+    if (cerrado()) $('#escribir').textContent = 'Pedidos fuera de horario';
   }
 
   function abrirHoja(nuevoModo) {
@@ -268,6 +275,7 @@
       : (hayLista ? 'Su mensaje le llega directo por WhatsApp.' : 'Se abre WhatsApp con su mensaje listo.');
     $('#negocio-cliente').value = almacen.leer(claveNegocio) || '';
     pintarVendedores();
+    if (cerrado()) mensaje($('#error-hoja'), textoCerrado(), 'aviso');
     $('#hoja').hidden = false;
     $('#hoja-fondo').hidden = false;
     document.body.classList.add('sin-scroll');
@@ -284,6 +292,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#hoja').hidden) cerrarHoja(); });
 
   $('#escribir').addEventListener('click', async () => {
+    if (cerrado()) return mensaje($('#error-hoja'), textoCerrado());
     if (elegido === null) return mensaje($('#error-hoja'), 'Elija a su vendedor de la lista.');
     const items = modo === 'carrito'
       ? lineasCarrito().map((l) => ({ promo_id: l.promo.id, cantidad: l.cantidad }))
@@ -312,13 +321,32 @@
     }
   });
 
+  // --- Horario de pedidos -------------------------------------------------------------
+  const punto = (t) => (t.endsWith('.') ? t : `${t}.`);
+  const textoCerrado = () => `En este momento no se reciben pedidos. Horario: ${punto(horario.texto)}${horario.proxima ? ` Puede enviarlo ${punto(horario.proxima)}` : ''}`;
+  function pintarHorario() {
+    $('#aviso-horario').hidden = !cerrado();
+    if (cerrado()) {
+      $('#aviso-horario').replaceChildren(el('b', {}, 'Pedidos fuera de horario. '),
+        `Puede ver las promociones y armar su carrito; lo envía ${horario.proxima || 'en el próximo horario de atención'}. Horario: ${punto(horario.texto)}`);
+    }
+    $('#pedir').disabled = cerrado();
+    $('#pedir').textContent = cerrado() ? 'Pedidos fuera de horario' : 'Pedir por WhatsApp';
+  }
+
   // --- Carga ---------------------------------------------------------------------
   const consulta = new URLSearchParams({ o: origen, visitante });
-  if (params.get('v')) consulta.set('v', params.get('v'));
+  const vendedorUrl = params.get('v');
+  if (vendedorUrl) almacen.guardar(claveVendedorFijo, vendedorUrl);
+  const vendedorFijo = vendedorUrl || almacen.leer(claveVendedorFijo);
+  if (vendedorFijo) consulta.set('v', vendedorFijo);
   api(`${base}?${consulta}`)
     .then((r) => {
       datos = r;
       const n = r.negocio;
+      horario = n.horario || null;
+      // El vendedor del enlace ya no está: vuelve a ver la lista completa la próxima vez.
+      if (vendedorFijo && !r.vendedor_de_tarjeta) almacen.borrar(claveVendedorFijo);
       aplicarMarca({ color_primario: n.color_primario, color_secundario: n.color_secundario });
       document.querySelector('meta[name="theme-color"]').content = '#ffffff';
       document.title = `Promociones · ${n.nombre}`;
@@ -339,6 +367,7 @@
         elegido = recordado;
       }
       cargarCarrito();
+      pintarHorario();
       $('#carga').hidden = true;
       pintarLista();
       // Si llegó con #promo (ej. compartieron el enlace), se abre esa promoción.

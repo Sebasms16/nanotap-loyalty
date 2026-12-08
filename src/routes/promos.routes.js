@@ -15,8 +15,9 @@ const { limitePromos, limitePedidos } = require('../middlewares/limites.middlewa
 
 const router = express.Router();
 
-const CAMPOS_NEGOCIO = 'id, slug, nombre, activo, logo_url, color_primario, color_secundario, promos_activas, '
-  + 'promos_titulo, promos_subtitulo, promos_whatsapp, promos_mensaje, promos_portada_url, promos_portada_texto';
+// El negocio completo: así, si se despliega antes de correr una migración, la página no se cae
+// por una columna nueva que todavía no existe (solo ese ajuste queda sin efecto).
+const CAMPOS_NEGOCIO = '*';
 const CAMPOS_PROMO = 'id, titulo, descripcion, imagen_url, pdf_url, inicio, fin, activa, orden, mensaje, categoria_id, '
   + 'precio, precio_oferta, precio_unidad, creado_en, actualizado_en';
 const CAMPOS_CATEGORIA = 'id, nombre, orden';
@@ -85,13 +86,16 @@ router.get('/p/:slug', limitePromos, async (req, res) => {
       color_primario: negocio.color_primario, color_secundario: negocio.color_secundario,
       titulo: negocio.promos_titulo, subtitulo: negocio.promos_subtitulo, portada_url: negocio.promos_portada_url,
       portada_texto: negocio.promos_portada_texto !== false, // false = solo la foto
-      con_numero_general: Boolean(negocio.promos_whatsapp),
+      // Con el enlace de un vendedor, solo él: ni los demás vendedores ni el número general.
+      con_numero_general: Boolean(negocio.promos_whatsapp) && !deTarjeta,
+      // Horario de pedidos (null = siempre): si está cerrado, se ve pero no se puede pedir.
+      horario: promos.estadoHorario(negocio.promos_horario),
     },
     promos: lista.filter((p) => promos.visible(p, hoy)).map(promoPublica),
     // Solo las categorías que tienen alguna promoción visible.
     categorias: categorias.filter((c) => lista.some((p) => p.categoria_id === c.id && promos.visible(p, hoy))),
     // Sin el teléfono: el número se usa recién al pedir (y así cada pedido queda registrado).
-    vendedores: activos.map((x) => ({ id: x.id, nombre: x.nombre, zona: x.zona })),
+    vendedores: (deTarjeta ? [deTarjeta] : activos).map((x) => ({ id: x.id, nombre: x.nombre, zona: x.zona })),
     vendedor_de_tarjeta: deTarjeta?.id || null,
   });
 });
@@ -123,6 +127,12 @@ router.post('/p/:slug/busqueda', limitePromos, async (req, res) => {
 // vendedor_id null = "no tengo vendedor": va al número general del negocio.
 router.post('/p/:slug/pedido', limitePedidos, async (req, res) => {
   const negocio = await negocioPorSlug(req.params.slug);
+  // Fuera del horario de pedidos no se envía nada (aunque la página haya quedado abierta).
+  const horario = promos.estadoHorario(negocio.promos_horario);
+  if (horario && !horario.abierto) {
+    const punto = (t) => (t.endsWith('.') ? t : `${t}.`);
+    throw new HttpError(409, `Los pedidos por WhatsApp se reciben ${punto(horario.texto)}${horario.proxima ? ` Puede enviarlo ${punto(horario.proxima)}` : ''}`);
+  }
   const items = promos.itemsDelPedido(req.body);
   const { data: encontradas, error } = await supabase.from('promos').select(CAMPOS_PROMO)
     .in('id', items.map((it) => it.promo_id)).eq('negocio_id', negocio.id);
@@ -193,6 +203,7 @@ function ajustesDe(n) {
     promos_activas: n.promos_activas, promos_titulo: n.promos_titulo, promos_subtitulo: n.promos_subtitulo,
     promos_whatsapp: n.promos_whatsapp, promos_mensaje: n.promos_mensaje, promos_portada_url: n.promos_portada_url,
     promos_portada_texto: n.promos_portada_texto !== false,
+    promos_horario: n.promos_horario || null,
   };
 }
 

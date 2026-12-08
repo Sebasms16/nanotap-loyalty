@@ -597,6 +597,24 @@
       verMuestra();
       const activas = el('input', { type: 'checkbox', checked: a.promos_activas });
       const conTexto = el('input', { type: 'checkbox', checked: a.promos_portada_texto !== false });
+      // Horario de pedidos: lunes a viernes 8 a 5 y sábado 8 a 12, si todavía no tiene uno.
+      const h = a.promos_horario || { activo: false, dias: { 1: { desde: '08:00', hasta: '17:00' }, 2: { desde: '08:00', hasta: '17:00' }, 3: { desde: '08:00', hasta: '17:00' }, 4: { desde: '08:00', hasta: '17:00' }, 5: { desde: '08:00', hasta: '17:00' }, 6: { desde: '08:00', hasta: '12:00' } } };
+      const usarHorario = el('input', { type: 'checkbox', checked: Boolean(h.activo) });
+      const NOMBRES_DIA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+      const filasDia = NOMBRES_DIA.map((nombre, i) => {
+        const d = h.dias[i + 1] || h.dias[String(i + 1)];
+        const abre = el('input', { type: 'checkbox', checked: Boolean(d), 'aria-label': `Se reciben pedidos el ${nombre.toLowerCase()}` });
+        const desde = el('input', { type: 'time', value: d?.desde || '08:00', 'aria-label': `${nombre}, desde` });
+        const hasta = el('input', { type: 'time', value: d?.hasta || '17:00', 'aria-label': `${nombre}, hasta` });
+        const ajustar = () => { desde.disabled = !abre.checked; hasta.disabled = !abre.checked; };
+        abre.addEventListener('change', ajustar);
+        ajustar();
+        return { nodo: el('div', { class: 'pa-dia' }, el('label', { class: 'casilla' }, abre, ` ${nombre}`), desde, el('span', { class: 'suave' }, 'a'), hasta), abre, desde, hasta };
+      });
+      const cajaHorario = el('div', { class: 'pa-horario' }, ...filasDia.map((f) => f.nodo));
+      const verHorario = () => { cajaHorario.hidden = !usarHorario.checked; };
+      usarHorario.addEventListener('change', verHorario);
+      verHorario();
       const err = el('div', { class: 'mensaje error', hidden: true });
       const guardar = el('button', { class: 'boton', type: 'submit' }, 'Guardar ajustes');
       const portada = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
@@ -615,6 +633,10 @@
         el('div', { class: 'fila' }, campo('Título (opcional)', titulo), campo('Subtítulo (opcional)', subtitulo)),
         el('label', { class: 'casilla campo' }, conTexto, ' Mostrar el título y el subtítulo sobre la foto de portada (si lo quita, se ve solo la foto, completa)'),
         campo('WhatsApp general de ventas', whatsapp, 'Para quien no tiene vendedor asignado. Si lo deja vacío, el cliente tiene que elegir un vendedor.'),
+        el('fieldset', { class: 'campo' }, el('legend', {}, 'Horario de pedidos'),
+          el('label', { class: 'casilla' }, usarHorario, ' Recibir pedidos por WhatsApp solo en este horario (hora de Costa Rica)'),
+          el('p', { class: 'ayuda' }, 'Fuera de horario el cliente ve las promociones y arma su carrito, pero no puede enviar el pedido: la página le dice cuándo puede hacerlo.'),
+          cajaHorario),
         campo('Mensaje de WhatsApp', plantilla, `Si lo deja vacío se usa el de arriba en gris. Puede usar ${estado.etiquetas.join(', ')}. Las oraciones con un dato que el cliente no escribió (ej. su negocio) se quitan solas.`),
         el('p', { class: 'suave', style: 'margin-bottom:0.3rem' }, 'Así llega:'), muestra,
         err, guardar);
@@ -626,6 +648,11 @@
           const cuerpoAjustes = { promos_titulo: titulo.value, promos_subtitulo: subtitulo.value, promos_whatsapp: whatsapp.value, promos_mensaje: plantilla.value };
           if (operador) cuerpoAjustes.promos_activas = activas.checked;
           cuerpoAjustes.promos_portada_texto = conTexto.checked;
+          cuerpoAjustes.promos_horario = {
+            activo: usarHorario.checked,
+            dias: Object.fromEntries(filasDia.map((f, i) => [i + 1, f]).filter(([, f]) => f.abre.checked)
+              .map(([d, f]) => [d, { desde: f.desde.value, hasta: f.hasta.value }])),
+          };
           await llamar('/ajustes', { metodo: 'PATCH', cuerpo: cuerpoAjustes });
           toast('Ajustes guardados', 'exito');
           await cargar();

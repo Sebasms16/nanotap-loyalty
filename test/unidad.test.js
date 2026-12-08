@@ -1240,3 +1240,28 @@ test('promociones: precio normal y con descuento, y el carrito en un solo mensaj
   assert.match(sinTotal, /• 3 × Catálogo\n/);
   assert.doesNotMatch(sinTotal, /Total/);
 });
+
+test('promociones: horario de pedidos en hora de Costa Rica', () => {
+  const promos = require('../src/services/promos.service');
+  const semana = { desde: '08:00', hasta: '17:00' };
+  const h = promos.horarioPromos({ activo: true, dias: { 1: semana, 2: semana, 3: semana, 4: semana, 5: semana, 6: { desde: '08:00', hasta: '12:00' } } });
+  assert.equal(promos.resumenHorario(h), 'Lun a vie, 8:00 a. m. a 5:00 p. m. · Sáb, 8:00 a. m. a 12:00 p. m.');
+  const en = (iso) => promos.estadoHorario(h, new Date(iso));
+  // Lunes 7 dic 2026: 9:00 CR (15:00 UTC) abierto; 7:00 CR abre hoy; 17:30 CR abre mañana.
+  assert.deepEqual([en('2026-12-07T15:00:00Z').abierto, en('2026-12-07T15:00:00Z').proxima], [true, null]);
+  assert.equal(en('2026-12-07T13:00:00Z').proxima, 'hoy a las 8:00 a. m.');
+  assert.equal(en('2026-12-07T23:30:00Z').proxima, 'mañana a las 8:00 a. m.');
+  assert.equal(en('2026-12-07T23:00:00Z').abierto, false); // 5:00 p. m. en punto ya cerró
+  // Sábado 1:00 p. m. CR: abre el lunes.
+  assert.equal(en('2026-12-05T19:00:00Z').proxima, 'el lunes a las 8:00 a. m.');
+  // Sin horario activo: siempre se puede pedir.
+  assert.equal(promos.estadoHorario({ activo: false, dias: h.dias }), null);
+  assert.equal(promos.estadoHorario(null), null);
+  // Validación.
+  assert.throws(() => promos.horarioPromos({ activo: true, dias: {} }), /al menos un día/);
+  assert.throws(() => promos.horarioPromos({ activo: true, dias: { 1: { desde: '17:00', hasta: '08:00' } } }), /lunes/);
+  assert.throws(() => promos.horarioPromos({ activo: true, dias: { 2: { desde: '8am', hasta: '17:00' } } }), /martes/);
+  assert.deepEqual(promos.datosAjustes({ promos_horario: null }), { promos_horario: null });
+  assert.equal(promos.horaBonita('12:30'), '12:30 p. m.');
+  assert.equal(promos.horaBonita('00:15'), '12:15 a. m.');
+});
