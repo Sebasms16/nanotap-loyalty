@@ -38,8 +38,11 @@
       : negocio.cashback
       ? `Reciba el ${negocio.cashback.regla} como saldo, para pagar en sus próximas compras.`
       : negocio.puntos
-        ? `Gane ${negocio.puntos.regla} y cámbielos por premios${premioMasBarato ? ` desde ${premioMasBarato.puntos} puntos` : ''}.`
+        ? `Gane ${negocio.puntos.regla} y cámbielos por premios${premioMasBarato ? ` desde ${Number(premioMasBarato.puntos).toLocaleString('es-CR')} puntos` : ''}.`
         : `Junte ${negocio.sellos_para_premio} sellos y reciba: ${negocio.descripcion_premio}`;
+    // "Consulte sus sellos" es para estampas (y la ruta); con cashback o puntos se nombra lo que se junta.
+    if (!r && negocio.cashback) $('#link-consulta').textContent = 'Consulte su saldo';
+    else if (!r && negocio.puntos) $('#link-consulta').textContent = 'Consulte sus puntos';
     if (negocio.logo_url) {
       $('#logo').src = negocio.logo_url;
       $('#logo').alt = negocio.nombre;

@@ -328,7 +328,7 @@
     $('#aviso-horario').hidden = !cerrado();
     if (cerrado()) {
       $('#aviso-horario').replaceChildren(el('b', {}, 'Pedidos fuera de horario. '),
-        `Puede ver las promociones y armar su carrito; lo envía ${horario.proxima || 'en el próximo horario de atención'}. Horario: ${punto(horario.texto)}`);
+        `Puede ver las promociones y armar su carrito; lo envía ${punto(horario.proxima || 'en el próximo horario de atención')} Horario: ${punto(horario.texto)}`);
     }
     $('#pedir').disabled = cerrado();
     $('#pedir').textContent = cerrado() ? 'Pedidos fuera de horario' : 'Pedir por WhatsApp';
